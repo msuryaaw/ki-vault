@@ -785,32 +785,258 @@ fn test_no_plaintext_persistence_runtime_invariant() {
         "Temporary backup file must not linger after successful save"
     );
 
-    // Check inaccessible files. The scan covers both KiVault-controlled locations (test vault dir,
-    // backup dir, AppData, repo root) and the raw %TEMP% system directory. KiVault-controlled
-    // inaccessible files are always a scan failure. Files in the system %TEMP% root that are
-    // inaccessible are attributable to Windows background processes (Office, Defender, Windows
-    // Update, WinSAT, etc.) that freely create, write, lock, and delete files in %TEMP% — these
-    // are system-level TOCTOU and sharing races outside KiVault's control and pose zero
-    // plaintext-spill risk (a file KiVault did not create cannot contain KiVault plaintext data).
-    //
-    // Inaccessibility is acceptable if and only if the file is NOT inside any KiVault-controlled
-    // directory. A file inside test_dir, backup_dir, kivault_appdata, or repo_root that becomes
-    // inaccessible is an actual failure that must be investigated.
+    // Classify each inaccessible file through the shared classify_inaccessible_file() helper.
+    // That function is the single source of truth for the two-tier security policy:
+    //   Tier 1 (always fail): KiVault-controlled paths, SQLite-pattern filenames, kivault_* names.
+    //   Tier 2 (tolerate): other system files outside KiVault directories (Windows TOCTOU races).
+    // The same function is used by the regression tests below.
     for (err_path, err_msg) in &report.inaccessible_files {
-        let is_in_kivault_controlled = err_path.starts_with(&test_dir)
-            || err_path.starts_with(&backup_dir)
-            || err_path.starts_with(&repo_root)
-            || err_path.starts_with(&kivault_appdata);
-        assert!(
-            !is_in_kivault_controlled,
-            "Inaccessible file inside KiVault-controlled directory (must investigate): {} (Error: {})",
-            err_path.display(),
-            err_msg
-        );
-        // For system files outside KiVault-controlled paths, log the race but do not fail.
-        // The classical known-OS exceptions (WinSAT, System Volume Information) are a subset.
-        // Any system file in %TEMP% becoming inaccessible is a Windows background-process race.
+        if let Some(reason) = classify_inaccessible_file(
+            err_path,
+            &test_dir,
+            &backup_dir,
+            &repo_root,
+            &kivault_appdata,
+        ) {
+            panic!(
+                "Security scan FAIL [{reason}] -- inaccessible file cannot be verified safe: {} (Error: {})",
+                err_path.display(),
+                err_msg
+            );
+        }
+        // Tier 2: external system file -- log the race but do not fail.
+        // (The [ERROR] line is already printed in the scan report above.)
     }
+}
+
+// ============================================================================
+// SHARED INACCESSIBILITY CLASSIFIER (used by production scan and regression tests)
+// ============================================================================
+
+/// Classifies an inaccessible file encountered during the security scan.
+///
+/// This function is the **single source of truth** for the two-tier inaccessibility policy:
+///
+/// - **Tier 1 — always fail (security-critical):** returns `Some(reason)` for:
+///   - Any file inside a KiVault-controlled directory (`test_dir`, `backup_dir`,
+///     `repo_root`, `kivault_appdata`): KiVault owns these paths.
+///   - Any file whose name matches a known SQLite temp-file pattern (`etilqs_*`,
+///     `*.db`, `*.db-wal`, `*.db-shm`, `*.sqlite`, `-wal`, `-shm`, `-journal`):
+///     an inaccessible SQLite-pattern file in `%TEMP%` could be a KiVault temp file.
+///   - Any file whose name starts with `"kivault_"` (KiVault-created temp files).
+///
+/// - **Tier 2 — tolerate (safe external races):** returns `None` for all other files
+///   outside KiVault-controlled directories (Windows background processes such as
+///   Office, Defender, WinSAT that create and lock files in `%TEMP%` concurrently).
+///
+/// Used directly by both `test_no_plaintext_persistence_runtime_invariant` (production scan)
+/// and the regression tests below.
+fn classify_inaccessible_file(
+    err_path: &std::path::Path,
+    test_dir: &std::path::Path,
+    backup_dir: &std::path::Path,
+    repo_root: &std::path::Path,
+    kivault_appdata: &std::path::Path,
+) -> Option<&'static str> {
+    let is_in_kivault_controlled = err_path.starts_with(test_dir)
+        || err_path.starts_with(backup_dir)
+        || err_path.starts_with(repo_root)
+        || err_path.starts_with(kivault_appdata);
+
+    let filename_lower = err_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let is_sqlite_candidate = SQLITE_ARTIFACT_EXTENSIONS
+        .iter()
+        .any(|ext| filename_lower.ends_with(ext))
+        || filename_lower.starts_with("etilqs_");
+    let is_kivault_named = filename_lower.starts_with("kivault_");
+
+    if is_in_kivault_controlled {
+        Some("kivault-controlled-path")
+    } else if is_sqlite_candidate {
+        Some("sqlite-pattern-match")
+    } else if is_kivault_named {
+        Some("kivault-prefixed-name")
+    } else {
+        None
+    }
+}
+
+// ============================================================================
+// UNIT TESTS FOR INACCESSIBILITY CLASSIFICATION LOGIC
+// ============================================================================
+
+/// Inaccessible SQLite-pattern files in %TEMP% must ALWAYS cause a scan failure,
+/// because they could be SQLite temp files written by KiVault (TEMP_STORE=1).
+#[test]
+fn test_inaccessible_sqlite_candidate_in_temp_causes_scan_failure() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    // SQLite WAL file sitting directly in %TEMP% -- could be from KiVault's SQLite engine
+    let wal_path = temp.join("vault.db-wal");
+    let result = classify_inaccessible_file(
+        &wal_path,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result,
+        Some("sqlite-pattern-match"),
+        "*.db-wal in %TEMP% must be classified as security-relevant inaccessible"
+    );
+
+    // etilqs_ prefix -- SQLite internal temp file naming
+    let etilqs_path = temp.join("etilqs_abcdef123456");
+    let result = classify_inaccessible_file(
+        &etilqs_path,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result,
+        Some("sqlite-pattern-match"),
+        "etilqs_ prefixed file in %TEMP% must be classified as security-relevant inaccessible"
+    );
+
+    // *.sqlite file in %TEMP%
+    let sqlite_path = temp.join("temp_cache.sqlite");
+    let result = classify_inaccessible_file(
+        &sqlite_path,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result,
+        Some("sqlite-pattern-match"),
+        "*.sqlite file in %TEMP% must be classified as security-relevant inaccessible"
+    );
+}
+
+/// KiVault-prefixed files outside controlled directories must cause a scan failure.
+#[test]
+fn test_inaccessible_kivault_named_file_causes_scan_failure() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    // kivault_ prefixed file sitting in a different temp location
+    let kv_path = temp.join("kivault_some_artifact.tmp");
+    let result =
+        classify_inaccessible_file(&kv_path, &fake_dir, &fake_backup, &fake_repo, &fake_appdata);
+    assert_eq!(
+        result,
+        Some("kivault-prefixed-name"),
+        "kivault_* file must be classified as security-relevant inaccessible"
+    );
+}
+
+/// Irrelevant external system files in %TEMP% must NOT cause a scan failure.
+/// These are attributable to Windows background processes (Office, Defender, etc.).
+#[test]
+fn test_inaccessible_external_system_file_is_tolerated() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    // UUID-named .tmp file -- classic Windows Temp race (Office, WinSAT, etc.)
+    let uuid_tmp = temp.join("26607a25-72be-419e-aa3d-5ac87f800ed8.tmp");
+    let result = classify_inaccessible_file(
+        &uuid_tmp,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result, None,
+        "UUID .tmp file in %TEMP% must be tolerated (external process race)"
+    );
+
+    // Windows Diagnostics log file locked by Office or Defender
+    let diag_log = temp.join(r"Diagnostics\WINWORD\session.log");
+    let result = classify_inaccessible_file(
+        &diag_log,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result, None,
+        "Office diagnostics log in %TEMP% must be tolerated (external process race)"
+    );
+
+    // A plain .log file with no SQLite or KiVault naming
+    let plain_log = temp.join("windowsupdate.log");
+    let result = classify_inaccessible_file(
+        &plain_log,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result, None,
+        "Generic .log file in %TEMP% must be tolerated"
+    );
+}
+
+/// A file inside a KiVault-controlled directory must always be treated as
+/// a scan failure, regardless of its name or extension.
+#[test]
+fn test_inaccessible_file_in_kivault_dir_causes_scan_failure() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    // A generic config file inside the test vault dir
+    let vault_file = fake_dir.join("vault_config.bin");
+    let result = classify_inaccessible_file(
+        &vault_file,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result,
+        Some("kivault-controlled-path"),
+        "File inside KiVault test dir must be classified as security-relevant inaccessible"
+    );
+
+    // A file inside AppData controlled dir
+    let appdata_file = fake_appdata.join("settings.json");
+    let result = classify_inaccessible_file(
+        &appdata_file,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+    );
+    assert_eq!(
+        result,
+        Some("kivault-controlled-path"),
+        "File inside KiVault AppData dir must be classified as security-relevant inaccessible"
+    );
 }
 
 /// Helper to get local AppData path on Windows without extra crates.
