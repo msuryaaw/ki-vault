@@ -165,8 +165,9 @@ impl OperationGuard {
             {
                 Ok(f) => f,
                 Err(e) => {
-                    let mut active = ACTIVE_OPERATIONS.lock().unwrap();
-                    active.remove(&norm);
+                    if let Ok(mut active) = ACTIVE_OPERATIONS.lock() {
+                        active.remove(&norm);
+                    }
                     return Err(StorageError::Io(e).into());
                 }
             };
@@ -176,8 +177,9 @@ impl OperationGuard {
             let locked = unsafe { win32::LockFile(handle, 0, 0, 1, 0) };
             if locked == 0 {
                 // Another process holds the lock
-                let mut active = ACTIVE_OPERATIONS.lock().unwrap();
-                active.remove(&norm);
+                if let Ok(mut active) = ACTIVE_OPERATIONS.lock() {
+                    active.remove(&norm);
+                }
                 return Err(StorageError::StagingFileExists(format!(
                     "Another process is currently operating on {}",
                     destination.display()
@@ -275,6 +277,8 @@ pub fn write_vault_atomic_with_observer<F: FnOnce(&Path) -> Result<()>>(
     // 3. Acquire exclusive operation coordination lock
     let _guard = OperationGuard::acquire(destination)?;
 
+    let destination_existed = destination.exists();
+
     // 4. Create staging file exclusively (§12.1 #6)
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -318,7 +322,12 @@ pub fn write_vault_atomic_with_observer<F: FnOnce(&Path) -> Result<()>>(
     // 6. Execute platform-specific atomic replacement
     #[cfg(windows)]
     {
-        atomic_replace_windows(&staging_path, destination, &backup_path)?;
+        atomic_replace_windows(
+            &staging_path,
+            destination,
+            &backup_path,
+            destination_existed,
+        )?;
     }
 
     #[cfg(unix)]
@@ -492,12 +501,17 @@ mod win32 {
 }
 
 #[cfg(windows)]
-fn atomic_replace_windows(staging: &Path, destination: &Path, backup: &Path) -> Result<()> {
+fn atomic_replace_windows(
+    staging: &Path,
+    destination: &Path,
+    backup: &Path,
+    destination_existed: bool,
+) -> Result<()> {
     let staging_w = win32::to_wide(staging);
     let dest_w = win32::to_wide(destination);
     let backup_w = win32::to_wide(backup);
 
-    if destination.exists() {
+    if destination_existed {
         // Destination exists: use ReplaceFileW with same-volume backup path (§12.3)
         // dwReplaceFlags = 0 (REPLACEFILE_WRITE_THROUGH is unsupported by Windows API)
         let ret = unsafe {
