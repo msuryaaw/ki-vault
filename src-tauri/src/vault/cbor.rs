@@ -578,13 +578,17 @@ impl<'a> CborReader<'a> {
     }
 
     fn read_exact(&mut self, len: usize) -> Result<&'a [u8]> {
-        if self.pos + len > self.data.len() {
+        let end = self
+            .pos
+            .checked_add(len)
+            .ok_or_else(|| VaultError::CborDecodeError("CBOR length overflow".to_string()))?;
+        if end > self.data.len() {
             return Err(
                 VaultError::CborDecodeError("unexpected end of CBOR bytes".to_string()).into(),
             );
         }
-        let slice = &self.data[self.pos..self.pos + len];
-        self.pos += len;
+        let slice = &self.data[self.pos..end];
+        self.pos = end;
         Ok(slice)
     }
 
@@ -673,13 +677,32 @@ impl<'a> CborReader<'a> {
         self.read_header(0) // Major 0 = uint
     }
 
+    fn read_bounded_len(&mut self, expected_major: u8) -> Result<usize> {
+        let raw_len = self.read_header(expected_major)?;
+        if raw_len > crate::vault::MAX_HEADER_LEN as u64 {
+            return Err(VaultError::CborDecodeError(format!(
+                "CBOR string length {raw_len} exceeds maximum header size"
+            ))
+            .into());
+        }
+        let len = usize::try_from(raw_len).map_err(|_| {
+            VaultError::CborDecodeError("CBOR string length exceeds platform usize".to_string())
+        })?;
+        if len > self.remaining_len() {
+            return Err(
+                VaultError::CborDecodeError("unexpected end of CBOR bytes".to_string()).into(),
+            );
+        }
+        Ok(len)
+    }
+
     fn read_byte_string(&mut self) -> Result<&'a [u8]> {
-        let len = self.read_header(2)? as usize; // Major 2 = byte string
+        let len = self.read_bounded_len(2)?; // Major 2 = byte string
         self.read_exact(len)
     }
 
     fn read_text_string(&mut self) -> Result<String> {
-        let len = self.read_header(3)? as usize; // Major 3 = text string
+        let len = self.read_bounded_len(3)?; // Major 3 = text string
         let bytes = self.read_exact(len)?;
         std::str::from_utf8(bytes)
             .map(|s| s.to_string())
@@ -1022,6 +1045,115 @@ mod tests {
             Err(crate::errors::AppError::Vault(
                 VaultError::HeaderLengthOutOfBounds(65537)
             ))
+        ));
+    }
+
+    #[test]
+    fn test_cbor_reader_read_exact_overflow_and_bounds() {
+        let data = [0x01, 0x02, 0x03, 0x04];
+        let mut reader = CborReader::new(&data);
+
+        // Zero-length read at start succeeds
+        assert_eq!(reader.read_exact(0).unwrap(), b"");
+        // Advance pos > 0
+        assert_eq!(reader.read_exact(1).unwrap(), &[0x01]);
+        assert_eq!(reader.offset(), 1);
+
+        // usize::MAX with pos > 0 must return Err without overflow panic or wrap-around
+        let overflow_res = reader.read_exact(usize::MAX);
+        assert!(matches!(
+            overflow_res,
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+        assert_eq!(reader.offset(), 1);
+
+        // Length exceeding remaining input must return Err
+        let oob_res = reader.read_exact(4);
+        assert!(matches!(
+            oob_res,
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+
+        // Exact remaining boundary succeeds
+        assert_eq!(reader.read_exact(3).unwrap(), &[0x02, 0x03, 0x04]);
+        assert!(!reader.has_remaining());
+
+        // Empty input returns Err on read_exact(1) and Ok(b"") on read_exact(0)
+        let mut empty_reader = CborReader::new(&[]);
+        assert_eq!(empty_reader.read_exact(0).unwrap(), b"");
+        assert!(matches!(
+            empty_reader.read_exact(1),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+    }
+
+    #[test]
+    fn test_cbor_rejects_u64_max_and_oversized_string_lengths() {
+        // 1. Byte string with length prefix u64::MAX (0x5b = major 2, info 27)
+        let mut bytes_u64_max = vec![0x5b];
+        bytes_u64_max.extend_from_slice(&u64::MAX.to_be_bytes());
+        let mut r1 = CborReader::new(&bytes_u64_max);
+        assert!(matches!(
+            r1.read_byte_string(),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+
+        // 2. Text string with length prefix u64::MAX (0x7b = major 3, info 27)
+        let mut text_u64_max = vec![0x7b];
+        text_u64_max.extend_from_slice(&u64::MAX.to_be_bytes());
+        let mut r2 = CborReader::new(&text_u64_max);
+        assert!(matches!(
+            r2.read_text_string(),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+
+        // 3. Length exceeding MAX_HEADER_LEN (65537 = 0x0001_0001)
+        let mut exceeds_max = vec![0x5a];
+        exceeds_max.extend_from_slice(&65537u32.to_be_bytes());
+        let mut r3 = CborReader::new(&exceeds_max);
+        assert!(matches!(
+            r3.read_byte_string(),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+
+        // 4. Length within MAX_HEADER_LEN (100) but exceeding remaining input
+        let exceeds_rem = vec![0x58, 100, 0xaa, 0xbb];
+        let mut r4 = CborReader::new(&exceeds_rem);
+        assert!(matches!(
+            r4.read_byte_string(),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+
+        // 5. Empty input to VaultHeader::from_cbor
+        assert!(matches!(
+            VaultHeader::from_cbor(&[]),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
+        ));
+
+        // 6. Malformed header containing u64::MAX text key length inside map
+        let mut malformed_map = vec![0xb0, 0x7b];
+        malformed_map.extend_from_slice(&u64::MAX.to_be_bytes());
+        assert!(matches!(
+            VaultHeader::from_cbor(&malformed_map),
+            Err(crate::errors::AppError::Vault(VaultError::CborDecodeError(
+                _
+            )))
         ));
     }
 }
