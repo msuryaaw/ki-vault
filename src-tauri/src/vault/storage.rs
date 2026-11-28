@@ -1,11 +1,14 @@
 use std::collections::HashSet;
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 use crate::errors::{Result, StorageError};
 use crate::vault::container::parse_container;
+use crate::vault::{
+    FIXED_PREFIX_LEN, MAX_CIPHERTEXT_LEN, MAX_HEADER_LEN, MIN_CIPHERTEXT_LEN, MIN_HEADER_LEN,
+};
 
 /// Global registry tracking active vault write operations in this process to prevent races.
 static ACTIVE_OPERATIONS: LazyLock<Mutex<HashSet<PathBuf>>> =
@@ -344,9 +347,57 @@ pub fn write_vault_atomic_with_observer<F: FnOnce(&Path) -> Result<()>>(
 }
 
 /// Read a `.kivault` container file from disk into memory.
+/// Compute `(min_size, max_size)` bounds in bytes for a valid KiVault v1 container file.
+fn vault_size_bounds() -> Result<(u64, u64)> {
+    let prefix_len = FIXED_PREFIX_LEN as u64;
+    let min_size = prefix_len
+        .checked_add(MIN_HEADER_LEN as u64)
+        .and_then(|v| v.checked_add(MIN_CIPHERTEXT_LEN))
+        .ok_or_else(|| StorageError::InvalidContainer("Container minimum size overflow".into()))?;
+    let max_size = prefix_len
+        .checked_add(MAX_HEADER_LEN as u64)
+        .and_then(|v| v.checked_add(MAX_CIPHERTEXT_LEN))
+        .ok_or_else(|| StorageError::InvalidContainer("Container maximum size overflow".into()))?;
+    Ok((min_size, max_size))
+}
+
+/// Read a `.kivault` file safely, validating path safety, regular-file type, and container size
+/// bounds from a single open file handle before reading into RAM.
 pub fn read_vault(source: &Path) -> Result<Vec<u8>> {
     validate_path_safety(source)?;
-    let bytes = std::fs::read(source)?;
+
+    let file = std::fs::File::open(source)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(
+            StorageError::InvalidPath("Vault source path is not a regular file".into()).into(),
+        );
+    }
+
+    let (min_size, max_size) = vault_size_bounds()?;
+    let file_len = meta.len();
+    if file_len < min_size || file_len > max_size {
+        return Err(StorageError::InvalidContainer(format!(
+            "Vault file size ({file_len} bytes) is outside valid container limits ({min_size}..={max_size} bytes)"
+        ))
+        .into());
+    }
+
+    let initial_cap = usize::try_from(file_len).map_err(|_| {
+        StorageError::InvalidContainer("Vault file size exceeds platform addressable memory".into())
+    })?;
+    let mut bytes = Vec::with_capacity(initial_cap);
+    let read_limit = max_size.saturating_add(1);
+    let mut limited = file.take(read_limit);
+    limited.read_to_end(&mut bytes)?;
+
+    if (bytes.len() as u64) > max_size {
+        return Err(StorageError::InvalidContainer(
+            "Vault file grew beyond maximum allowed container size during read".into(),
+        )
+        .into());
+    }
+
     // Validate container integrity before passing to upper layers
     parse_container(&bytes).map_err(|e| StorageError::InvalidContainer(e.to_string()))?;
     Ok(bytes)
@@ -984,5 +1035,89 @@ mod tests {
                 .args(["/c", "rmdir", junction_dir.to_str().unwrap()])
                 .status();
         }
+    }
+
+    #[test]
+    fn test_read_vault_size_bounds_no_overflow() {
+        let (min_size, max_size) = vault_size_bounds().expect("bounds must not overflow");
+        assert_eq!(min_size, 41);
+        assert_eq!(max_size, 24 + 65536 + 536870912);
+    }
+
+    #[test]
+    fn test_read_vault_rejects_empty_and_undersized_files() {
+        let guard = TempDirGuard::new("read_undersized");
+
+        // 1. Empty file (0 bytes)
+        let empty_path = guard.path.join("empty.kivault");
+        std::fs::write(&empty_path, []).unwrap();
+        assert!(matches!(
+            read_vault(&empty_path),
+            Err(crate::errors::AppError::Storage(
+                StorageError::InvalidContainer(_)
+            ))
+        ));
+
+        // 2. Undersized file (40 bytes < 41 byte minimum)
+        let tiny_path = guard.path.join("tiny.kivault");
+        std::fs::write(&tiny_path, vec![0u8; 40]).unwrap();
+        assert!(matches!(
+            read_vault(&tiny_path),
+            Err(crate::errors::AppError::Storage(
+                StorageError::InvalidContainer(_)
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_read_vault_rejects_oversized_file_before_full_read() {
+        let guard = TempDirGuard::new("read_oversized");
+        let oversized_path = guard.path.join("oversized.kivault");
+
+        let (_, max_size) = vault_size_bounds().unwrap();
+        let file = std::fs::File::create(&oversized_path).unwrap();
+        // Set logical size to max_size + 1 without allocating RAM or writing 512 MiB
+        file.set_len(max_size + 1).unwrap();
+        drop(file);
+
+        let res = read_vault(&oversized_path);
+        assert!(matches!(
+            res,
+            Err(crate::errors::AppError::Storage(
+                StorageError::InvalidContainer(_)
+            ))
+        ));
+    }
+
+    #[test]
+    fn test_read_vault_rejects_directory_and_missing_and_malformed() {
+        let guard = TempDirGuard::new("read_invalid_kind");
+
+        // 1. Directory instead of regular file (on Windows File::open on a dir returns Io(PermissionDenied))
+        let dir_path = guard.path.join("subdir.kivault");
+        std::fs::create_dir_all(&dir_path).unwrap();
+        assert!(matches!(
+            read_vault(&dir_path),
+            Err(crate::errors::AppError::Storage(
+                StorageError::InvalidPath(_) | StorageError::Io(_)
+            ))
+        ));
+
+        // 2. Missing file returns controlled Io error
+        let missing_path = guard.path.join("missing.kivault");
+        assert!(matches!(
+            read_vault(&missing_path),
+            Err(crate::errors::AppError::Storage(StorageError::Io(_)))
+        ));
+
+        // 3. Malformed file within valid size bounds (>= 41 bytes) rejected by parse_container
+        let malformed_path = guard.path.join("malformed.kivault");
+        std::fs::write(&malformed_path, vec![0xAB; 128]).unwrap();
+        assert!(matches!(
+            read_vault(&malformed_path),
+            Err(crate::errors::AppError::Storage(
+                StorageError::InvalidContainer(_)
+            ))
+        ));
     }
 }
