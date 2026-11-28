@@ -70,11 +70,19 @@ pub struct FileFingerprint {
     pub sha256: [u8; 32],
 }
 
+/// Metadata for an inaccessible file captured via directory-entry metadata without reading contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InaccessibleFileMeta {
+    pub len: u64,
+    pub modified: Option<std::time::SystemTime>,
+}
+
 /// Snapshot of filesystem state across scanned paths.
 #[derive(Debug, Default)]
 pub struct FilesystemSnapshot {
     pub files: HashMap<PathBuf, FileFingerprint>,
     pub errors: Vec<(PathBuf, String)>,
+    pub inaccessible_meta: HashMap<PathBuf, InaccessibleFileMeta>,
 }
 
 impl FilesystemSnapshot {
@@ -146,6 +154,13 @@ impl FilesystemSnapshot {
                         snapshot.files.insert(path, FileFingerprint { len, sha256 });
                     }
                     Err(e) => {
+                        snapshot.inaccessible_meta.insert(
+                            path.clone(),
+                            InaccessibleFileMeta {
+                                len,
+                                modified: meta.modified().ok(),
+                            },
+                        );
                         snapshot.errors.push((path, e.to_string()));
                     }
                 }
@@ -163,6 +178,7 @@ pub struct ScanReport {
     pub modified_files: Vec<PathBuf>,
     pub missing_files: Vec<PathBuf>,
     pub inaccessible_files: Vec<(PathBuf, String)>,
+    pub inaccessible_meta: HashMap<PathBuf, InaccessibleFileMeta>,
     pub plaintext_sqlite_artifacts: Vec<PathBuf>,
     pub sqlite_signature_matches: Vec<PathBuf>,
     pub credential_leak_matches: Vec<(PathBuf, String)>,
@@ -186,6 +202,9 @@ fn scan_directory_for_leakage(
 
     // Propagate enumeration errors
     report.inaccessible_files.extend(current_snapshot.errors);
+    report
+        .inaccessible_meta
+        .extend(current_snapshot.inaccessible_meta);
 
     for (path, current_fp) in current_snapshot.files {
         report.total_files_examined += 1;
@@ -791,12 +810,14 @@ fn test_no_plaintext_persistence_runtime_invariant() {
     //   Tier 2 (tolerate): other system files outside KiVault directories (Windows TOCTOU races).
     // The same function is used by the regression tests below.
     for (err_path, err_msg) in &report.inaccessible_files {
-        if let Some(reason) = classify_inaccessible_file(
+        if let Some(reason) = classify_inaccessible_file_with_provenance(
             err_path,
             &test_dir,
             &backup_dir,
             &repo_root,
             &kivault_appdata,
+            Some(&baseline_temp_dir.inaccessible_meta),
+            Some(&report.inaccessible_meta),
         ) {
             panic!(
                 "Security scan FAIL [{reason}] -- inaccessible file cannot be verified safe: {} (Error: {})",
@@ -804,7 +825,7 @@ fn test_no_plaintext_persistence_runtime_invariant() {
                 err_msg
             );
         }
-        // Tier 2: external system file -- log the race but do not fail.
+        // Tier 2: external system file or provably unchanged pre-existing external file -- log but do not fail.
         // (The [ERROR] line is already printed in the scan report above.)
     }
 }
@@ -838,6 +859,27 @@ fn classify_inaccessible_file(
     repo_root: &std::path::Path,
     kivault_appdata: &std::path::Path,
 ) -> Option<&'static str> {
+    classify_inaccessible_file_with_provenance(
+        err_path,
+        test_dir,
+        backup_dir,
+        repo_root,
+        kivault_appdata,
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_inaccessible_file_with_provenance(
+    err_path: &std::path::Path,
+    test_dir: &std::path::Path,
+    backup_dir: &std::path::Path,
+    repo_root: &std::path::Path,
+    kivault_appdata: &std::path::Path,
+    baseline_inaccessible: Option<&HashMap<PathBuf, InaccessibleFileMeta>>,
+    current_inaccessible: Option<&HashMap<PathBuf, InaccessibleFileMeta>>,
+) -> Option<&'static str> {
     let is_in_kivault_controlled = err_path.starts_with(test_dir)
         || err_path.starts_with(backup_dir)
         || err_path.starts_with(repo_root)
@@ -856,10 +898,23 @@ fn classify_inaccessible_file(
 
     if is_in_kivault_controlled {
         Some("kivault-controlled-path")
-    } else if is_sqlite_candidate {
-        Some("sqlite-pattern-match")
     } else if is_kivault_named {
         Some("kivault-prefixed-name")
+    } else if is_sqlite_candidate {
+        // Only tolerate an inaccessible external SQLite-pattern file if we can prove
+        // via directory-entry metadata that it existed before the test and is unchanged.
+        let is_unchanged_preexisting = match (baseline_inaccessible, current_inaccessible) {
+            (Some(base), Some(curr)) => match (base.get(err_path), curr.get(err_path)) {
+                (Some(b), Some(c)) => b.modified.is_some() && b == c,
+                _ => false,
+            },
+            _ => false,
+        };
+        if is_unchanged_preexisting {
+            None
+        } else {
+            Some("sqlite-pattern-match")
+        }
     } else {
         None
     }
@@ -1042,4 +1097,231 @@ fn test_inaccessible_file_in_kivault_dir_causes_scan_failure() {
 /// Helper to get local AppData path on Windows without extra crates.
 fn dirs_sys_local_appdata() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+}
+
+// ============================================================================
+// REGRESSION TESTS FOR PROVENANCE-SCOPED INACCESSIBLE FILE CLASSIFICATION
+// ============================================================================
+
+#[test]
+fn test_inaccessible_preexisting_unchanged_external_sqlite_is_tolerated() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    let ext_db = temp.join("third_party_installer").join("app.db");
+    let ts = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let meta = InaccessibleFileMeta {
+        len: 4096,
+        modified: Some(ts),
+    };
+    let mut base = HashMap::new();
+    base.insert(ext_db.clone(), meta.clone());
+    let mut curr = HashMap::new();
+    curr.insert(ext_db.clone(), meta);
+
+    let result = classify_inaccessible_file_with_provenance(
+        &ext_db,
+        &fake_dir,
+        &fake_backup,
+        &fake_repo,
+        &fake_appdata,
+        Some(&base),
+        Some(&curr),
+    );
+    assert_eq!(
+        result, None,
+        "Provably unchanged pre-existing external *.db must be tolerated"
+    );
+}
+
+#[test]
+fn test_inaccessible_new_or_modified_external_sqlite_is_rejected() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    let ext_db = temp.join("third_party_installer").join("new_or_mod.db");
+    let ts1 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let ts2 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_010);
+
+    // Case 1: New external *.db (absent from baseline)
+    let base_empty = HashMap::new();
+    let mut curr_new = HashMap::new();
+    curr_new.insert(
+        ext_db.clone(),
+        InaccessibleFileMeta {
+            len: 4096,
+            modified: Some(ts1),
+        },
+    );
+    assert_eq!(
+        classify_inaccessible_file_with_provenance(
+            &ext_db,
+            &fake_dir,
+            &fake_backup,
+            &fake_repo,
+            &fake_appdata,
+            Some(&base_empty),
+            Some(&curr_new),
+        ),
+        Some("sqlite-pattern-match"),
+        "New inaccessible external *.db must be rejected"
+    );
+
+    // Case 2: Modified external *.db (timestamp or size changed)
+    let mut base_old = HashMap::new();
+    base_old.insert(
+        ext_db.clone(),
+        InaccessibleFileMeta {
+            len: 4096,
+            modified: Some(ts1),
+        },
+    );
+    let mut curr_mod = HashMap::new();
+    curr_mod.insert(
+        ext_db.clone(),
+        InaccessibleFileMeta {
+            len: 8192,
+            modified: Some(ts2),
+        },
+    );
+    assert_eq!(
+        classify_inaccessible_file_with_provenance(
+            &ext_db,
+            &fake_dir,
+            &fake_backup,
+            &fake_repo,
+            &fake_appdata,
+            Some(&base_old),
+            Some(&curr_mod),
+        ),
+        Some("sqlite-pattern-match"),
+        "Modified inaccessible external *.db must be rejected"
+    );
+}
+
+#[test]
+fn test_inaccessible_kivault_controlled_file_is_always_rejected_even_if_preexisting() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    let kv_db = fake_dir.join("vault.db");
+    let ts = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let meta = InaccessibleFileMeta {
+        len: 4096,
+        modified: Some(ts),
+    };
+    let mut base = HashMap::new();
+    base.insert(kv_db.clone(), meta.clone());
+    let mut curr = HashMap::new();
+    curr.insert(kv_db.clone(), meta);
+
+    assert_eq!(
+        classify_inaccessible_file_with_provenance(
+            &kv_db,
+            &fake_dir,
+            &fake_backup,
+            &fake_repo,
+            &fake_appdata,
+            Some(&base),
+            Some(&curr),
+        ),
+        Some("kivault-controlled-path"),
+        "Inaccessible file in KiVault-controlled directory must always be rejected"
+    );
+}
+
+#[test]
+fn test_inaccessible_etilqs_artifacts_fail_closed() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    let ts = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let meta = InaccessibleFileMeta {
+        len: 4096,
+        modified: Some(ts),
+    };
+
+    // Case 1: New inaccessible etilqs_* artifact in %TEMP% must be rejected
+    let new_etilqs = temp.join("etilqs_new_spill_artifact");
+    let base_empty = HashMap::new();
+    let mut curr_new = HashMap::new();
+    curr_new.insert(new_etilqs.clone(), meta.clone());
+    assert_eq!(
+        classify_inaccessible_file_with_provenance(
+            &new_etilqs,
+            &fake_dir,
+            &fake_backup,
+            &fake_repo,
+            &fake_appdata,
+            Some(&base_empty),
+            Some(&curr_new),
+        ),
+        Some("sqlite-pattern-match"),
+        "New inaccessible etilqs_* artifact must fail closed"
+    );
+
+    // Case 2: Pre-existing KiVault-controlled etilqs_* artifact must remain rejected
+    let kv_etilqs = fake_dir.join("etilqs_kivault_spill");
+    let mut base_kv = HashMap::new();
+    base_kv.insert(kv_etilqs.clone(), meta.clone());
+    let mut curr_kv = HashMap::new();
+    curr_kv.insert(kv_etilqs.clone(), meta);
+    assert_eq!(
+        classify_inaccessible_file_with_provenance(
+            &kv_etilqs,
+            &fake_dir,
+            &fake_backup,
+            &fake_repo,
+            &fake_appdata,
+            Some(&base_kv),
+            Some(&curr_kv),
+        ),
+        Some("kivault-controlled-path"),
+        "Pre-existing KiVault-controlled etilqs_* artifact must fail closed"
+    );
+}
+
+#[test]
+fn test_inaccessible_external_sqlite_with_unknown_mtime_is_rejected() {
+    let temp = std::env::temp_dir();
+    let fake_dir = temp.join("kivault_test_dummy_dir");
+    let fake_backup = temp.join("kivault_test_dummy_backup");
+    let fake_appdata = PathBuf::from(r"C:\AppData\Local\com.kivault.app");
+    let fake_repo = PathBuf::from(r"C:\source\ki-vault");
+
+    let ext_db = temp.join("third_party_installer").join("unknown_mtime.db");
+    let meta_none = InaccessibleFileMeta {
+        len: 4096,
+        modified: None,
+    };
+    let mut base = HashMap::new();
+    base.insert(ext_db.clone(), meta_none.clone());
+    let mut curr = HashMap::new();
+    curr.insert(ext_db.clone(), meta_none);
+
+    assert_eq!(
+        classify_inaccessible_file_with_provenance(
+            &ext_db,
+            &fake_dir,
+            &fake_backup,
+            &fake_repo,
+            &fake_appdata,
+            Some(&base),
+            Some(&curr),
+        ),
+        Some("sqlite-pattern-match"),
+        "Inaccessible external *.db with modified: None must fail closed"
+    );
 }
