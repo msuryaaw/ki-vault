@@ -12,15 +12,13 @@
 //! - Atomic restore writes to the active vault path using `write_vault_atomic`. If any step fails before
 //!   or during atomic replacement, the active vault file on disk and the active in-memory state remain uncorrupted.
 
-use std::fs::OpenOptions;
-use std::io::Write;
 use std::path::Path;
 
 use crate::errors::{AppError, BackupError, Result, StorageError, VaultError};
 use crate::vault::container::parse_container;
 use crate::vault::operations::{unlock_vault, UnlockedVault};
 use crate::vault::sqlite::InMemoryDb;
-use crate::vault::storage::write_vault_atomic;
+use crate::vault::storage::{write_vault_atomic, write_vault_atomic_with_observer};
 use crate::vault::{MAX_CIPHERTEXT_LEN, MIN_CIPHERTEXT_LEN};
 
 /// Maximum path length limit for backup files to prevent path exhaustion / buffer issues.
@@ -208,10 +206,25 @@ pub fn validate_backup_source_path(source: &Path) -> Result<()> {
 /// # Semantics
 /// - Generates a fresh `.kivault` encrypted snapshot using the active vault's in-memory DB and VDK.
 /// - Fresh per-save salt and nonce are generated.
-/// - Writes directly to the destination path with restrictive permissions.
+/// - Validates the generated container in RAM before touching disk.
+/// - Persists atomically via `write_vault_atomic` (staging, sync, atomic replacement, and post-replace verification)
+///   so an existing backup is never truncated or corrupted on failure.
 pub fn create_encrypted_snapshot(
     unlocked_vault: &mut UnlockedVault,
     destination: &Path,
+) -> Result<()> {
+    create_encrypted_snapshot_with_observer(
+        unlocked_vault,
+        destination,
+        None::<fn(&Path) -> Result<()>>,
+    )
+}
+
+/// Internal backup writer allowing deterministic failure injection via `write_vault_atomic_with_observer`.
+pub(crate) fn create_encrypted_snapshot_with_observer<F: FnOnce(&Path) -> Result<()>>(
+    unlocked_vault: &mut UnlockedVault,
+    destination: &Path,
+    observer: Option<F>,
 ) -> Result<()> {
     validate_backup_destination_path(destination)?;
 
@@ -220,32 +233,22 @@ pub fn create_encrypted_snapshot(
         BackupError::CreationFailed(format!("Failed to generate encrypted snapshot: {e}"))
     })?;
 
-    // Pre-validate container bytes
+    // Pre-validate container bytes in RAM before touching disk
     parse_container(&snapshot_bytes).map_err(|e| {
         BackupError::CreationFailed(format!(
             "Generated snapshot failed container validation: {e}"
         ))
     })?;
 
-    // Write file to destination
-    let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-
-    let mut file = options.open(destination).map_err(|e| {
-        BackupError::CreationFailed(format!("Failed to open destination for writing: {e}"))
-    })?;
-
-    file.write_all(&snapshot_bytes)
-        .map_err(|e| BackupError::CreationFailed(format!("Failed to write snapshot bytes: {e}")))?;
-
-    file.sync_all()
-        .map_err(|e| BackupError::CreationFailed(format!("Failed to flush backup file: {e}")))?;
+    // Persist atomically using KiVault's staging + sync + platform replacement pipeline
+    write_vault_atomic_with_observer(destination, &snapshot_bytes, observer).map_err(
+        |e| match e {
+            AppError::Storage(StorageError::DurabilityUncertain(_)) => e,
+            other => AppError::Backup(BackupError::CreationFailed(format!(
+                "Failed to write encrypted backup atomically: {other}"
+            ))),
+        },
+    )?;
 
     Ok(())
 }
@@ -638,5 +641,146 @@ mod tests {
             })
             .unwrap();
         assert_eq!(disk_name, "Original Active Vault");
+    }
+
+    #[test]
+    fn test_create_backup_preserves_existing_on_pre_replacement_failure() {
+        let tmp = TempDir::new("backup_pre_replace_fail");
+        let backup_path = tmp.file("backup.kivault");
+
+        let (_bytes1, mut active1) = create_test_vault("pass123", "Backup v1");
+        create_encrypted_snapshot(&mut active1, &backup_path).unwrap();
+        let original_bytes = std::fs::read(&backup_path).unwrap();
+
+        let (_bytes2, mut active2) = create_test_vault("pass123", "Backup v2");
+        let res = create_encrypted_snapshot_with_observer(
+            &mut active2,
+            &backup_path,
+            Some(|staging: &Path| {
+                // Staging must contain valid ciphertext container before failure
+                let staged = std::fs::read(staging).unwrap();
+                assert!(parse_container(&staged).is_ok());
+                Err(StorageError::Io(std::io::Error::other("injected pre-replace failure")).into())
+            }),
+        );
+
+        assert!(matches!(
+            res,
+            Err(AppError::Backup(BackupError::CreationFailed(_)))
+        ));
+        assert_eq!(
+            std::fs::read(&backup_path).unwrap(),
+            original_bytes,
+            "Existing backup bytes must remain identical on pre-replacement failure"
+        );
+        assert!(!crate::vault::storage::staging_path_for(&backup_path).exists());
+    }
+
+    #[test]
+    fn test_create_backup_preserves_existing_on_staging_conflict_partial_write() {
+        let tmp = TempDir::new("backup_staging_conflict");
+        let backup_path = tmp.file("backup.kivault");
+
+        let (_bytes1, mut active1) = create_test_vault("pass123", "Backup v1");
+        create_encrypted_snapshot(&mut active1, &backup_path).unwrap();
+        let original_bytes = std::fs::read(&backup_path).unwrap();
+
+        // Simulate partial/stale staging file left behind from an interrupted write
+        let staging = crate::vault::storage::staging_path_for(&backup_path);
+        std::fs::write(&staging, b"partial-corrupt-staging").unwrap();
+
+        let (_bytes2, mut active2) = create_test_vault("pass123", "Backup v2");
+        let res = create_encrypted_snapshot(&mut active2, &backup_path);
+
+        assert!(matches!(
+            res,
+            Err(AppError::Backup(BackupError::CreationFailed(_)))
+        ));
+        assert_eq!(
+            std::fs::read(&backup_path).unwrap(),
+            original_bytes,
+            "Existing backup must remain untouched when staging creation fails"
+        );
+    }
+
+    #[test]
+    fn test_create_backup_preserves_existing_on_replacement_failure() {
+        let tmp = TempDir::new("backup_replace_fail");
+        let backup_path = tmp.file("backup.kivault");
+
+        let (_bytes1, mut active1) = create_test_vault("pass123", "Backup v1");
+        create_encrypted_snapshot(&mut active1, &backup_path).unwrap();
+        let original_bytes = std::fs::read(&backup_path).unwrap();
+
+        let (_bytes2, mut active2) = create_test_vault("pass123", "Backup v2");
+        let res = create_encrypted_snapshot_with_observer(
+            &mut active2,
+            &backup_path,
+            Some(|staging: &Path| {
+                // Remove staging right before ReplaceFileW so atomic replacement fails
+                std::fs::remove_file(staging).unwrap();
+                Ok(())
+            }),
+        );
+
+        assert!(matches!(
+            res,
+            Err(AppError::Backup(BackupError::CreationFailed(_)))
+        ));
+        assert_eq!(
+            std::fs::read(&backup_path).unwrap(),
+            original_bytes,
+            "Existing backup must remain intact when atomic replacement fails"
+        );
+    }
+
+    #[test]
+    fn test_create_backup_successful_overwrite() {
+        let tmp = TempDir::new("backup_overwrite");
+        let backup_path = tmp.file("backup.kivault");
+
+        let (_bytes1, mut active1) = create_test_vault("pass123", "Backup v1");
+        create_encrypted_snapshot(&mut active1, &backup_path).unwrap();
+        let v1_bytes = std::fs::read(&backup_path).unwrap();
+
+        let (_bytes2, mut active2) = create_test_vault("pass123", "Backup v2");
+        create_encrypted_snapshot(&mut active2, &backup_path).unwrap();
+        let v2_bytes = std::fs::read(&backup_path).unwrap();
+
+        assert_ne!(v1_bytes, v2_bytes);
+        let unlocked = unlock_vault(&v2_bytes, b"pass123").unwrap();
+        let conn = unlocked.db.conn().unwrap();
+        let name: String = conn
+            .query_row("SELECT name FROM vault_metadata LIMIT 1;", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(name, "Backup v2");
+    }
+
+    #[test]
+    fn test_create_backup_new_destination_failure_leaves_no_partial_file() {
+        let tmp = TempDir::new("backup_new_dest_fail");
+        let backup_path = tmp.file("new_backup.kivault");
+        assert!(!backup_path.exists());
+
+        let (_bytes, mut active) = create_test_vault("pass123", "New Backup");
+        let res = create_encrypted_snapshot_with_observer(
+            &mut active,
+            &backup_path,
+            Some(|_staging: &Path| {
+                Err(StorageError::Io(std::io::Error::other("injected new dest failure")).into())
+            }),
+        );
+
+        assert!(matches!(
+            res,
+            Err(AppError::Backup(BackupError::CreationFailed(_)))
+        ));
+        assert!(
+            !backup_path.exists(),
+            "Failed creation on new destination must not leave a partial backup file"
+        );
+        assert!(!crate::vault::storage::staging_path_for(&backup_path).exists());
     }
 }
