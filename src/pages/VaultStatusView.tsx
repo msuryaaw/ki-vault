@@ -28,6 +28,7 @@ export const VaultStatusView: React.FC = () => {
   const [securityStatus, setSecurityStatus] = useState<SecurityStatus | null>(null);
   const [passwordHealth, setPasswordHealth] = useState<PasswordHealth | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [showSpinner, setShowSpinner] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<CommandError | null>(null);
 
@@ -51,6 +52,17 @@ export const VaultStatusView: React.FC = () => {
   useEffect(() => {
     void fetchSecurityData();
   }, [fetchSecurityData]);
+
+  useEffect(() => {
+    if (!loading) {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowSpinner(true);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
@@ -108,7 +120,7 @@ export const VaultStatusView: React.FC = () => {
             loading={vaultLoading}
             className="h-9 px-3 text-xs gap-1.5 shadow-sm"
           >
-            <Lock className="h-4 w-4" />
+            <Lock className="h-3.5 w-3.5" />
             <span>Lock Vault</span>
           </Button>
         </div>
@@ -152,7 +164,7 @@ export const VaultStatusView: React.FC = () => {
       )}
 
       {/* Loading Skeleton */}
-      {loading && !securityStatus && (
+      {loading && showSpinner && !securityStatus && (
         <div className="rounded-xl border border-border bg-card p-12 flex flex-col items-center justify-center space-y-3 text-muted-foreground">
           <Loader2 className="h-8 w-8 animate-spin text-primary" />
           <p className="text-xs font-mono">Auditing cryptographic status & password health...</p>

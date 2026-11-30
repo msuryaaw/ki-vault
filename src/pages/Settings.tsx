@@ -40,6 +40,7 @@ export const Settings: React.FC = () => {
   const [settings, setSettings] = useState<VaultSettings | null>(null);
   const [securityStatus, setSecurityStatus] = useState<SecurityStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [showSpinner, setShowSpinner] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [savingSection, setSavingSection] = useState<string | null>(null);
   const [error, setError] = useState<CommandError | null>(null);
@@ -107,6 +108,17 @@ export const Settings: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!loading) {
+      setShowSpinner(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowSpinner(true);
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
 
   const handleRefresh = async () => {
     setIsRefreshing(true);
@@ -413,10 +425,12 @@ export const Settings: React.FC = () => {
       )}
 
       {loading && !settings ? (
-        <div className="py-20 flex flex-col items-center justify-center space-y-3 text-muted-foreground">
-          <RefreshCw className="h-8 w-8 animate-spin text-primary" />
-          <p className="text-xs">Loading vault configuration...</p>
-        </div>
+        showSpinner ? (
+          <div className="py-20 flex flex-col items-center justify-center space-y-3 text-muted-foreground">
+            <RefreshCw className="h-8 w-8 animate-spin text-primary" />
+            <p className="text-xs">Loading vault configuration...</p>
+          </div>
+        ) : null
       ) : (
         <div className="space-y-8">
           {/* ─── 1. Security & Master Password (docs/ui-ux-spec.md §14.1) ─── */}
