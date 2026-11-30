@@ -240,19 +240,29 @@ pub(crate) fn map_error(err: AppError) -> CommandError {
         AppError::Backup(ref e) => {
             use crate::errors::BackupError;
             match e {
-                BackupError::InvalidPath(_) | BackupError::ConfirmationRequired => {
-                    CommandError::new("InvalidInput", e.to_string())
+                BackupError::InvalidPath(_) => CommandError::new(
+                    "InvalidInput",
+                    "The selected backup file path is invalid or not permitted.",
+                ),
+                BackupError::ConfirmationRequired => {
+                    CommandError::new("InvalidInput", "Restore confirmation is required.")
                 }
-                BackupError::InvalidContainer(_) => {
-                    CommandError::new("IntegrityFailure", e.to_string())
-                }
+                BackupError::InvalidContainer(_) => CommandError::new(
+                    "IntegrityFailure",
+                    "The backup file is corrupted or not a valid KiVault container.",
+                ),
                 BackupError::AuthenticationFailed => CommandError::new(
                     "AuthenticationFailed",
                     "Incorrect backup master password or corrupted backup file.",
                 ),
-                BackupError::CreationFailed(_) | BackupError::RestoreFailed(_) => {
-                    CommandError::new("BackupFailure", e.to_string())
-                }
+                BackupError::CreationFailed(_) => CommandError::new(
+                    "BackupFailure",
+                    "Failed to create encrypted backup. Please verify the destination and disk space.",
+                ),
+                BackupError::RestoreFailed(_) => CommandError::new(
+                    "BackupFailure",
+                    "Failed to restore backup. The active vault remains unchanged.",
+                ),
             }
         }
     }

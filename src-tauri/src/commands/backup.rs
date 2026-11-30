@@ -139,12 +139,7 @@ pub fn restore_backup_impl(
 
     let password_bytes = Zeroizing::new(backup_master_password.into_bytes());
 
-    let backup_bytes = std::fs::read(&src).map_err(|e| {
-        CommandError::new(
-            "FileOperationFailed",
-            format!("Failed to read backup file: {e}"),
-        )
-    })?;
+    let backup_bytes = crate::vault::storage::read_vault(&src).map_err(map_error)?;
 
     // Follow strict lock order: AutoLockRuntime -> VaultState
     let mut al = auto_lock.0.lock().map_err(|_| {
@@ -546,5 +541,45 @@ mod tests {
         assert!(err
             .message
             .contains("cannot be the active vault file itself"));
+    }
+
+    #[test]
+    fn test_command_restore_backup_oversized_sparse_file_rejected() {
+        let tmp = TempDir::new("cmd_restore_oversized");
+        let (_active_path, auto_lock, state) =
+            setup_unlocked_vault(&tmp, "active.kivault", "active-pass-1", "My Active Vault");
+
+        let oversized_path = tmp.file("oversized_backup.kivault");
+        let max_size: u64 = 24 + 65536 + 536_870_912;
+        let f = std::fs::File::create(&oversized_path).unwrap();
+        f.set_len(max_size + 1).unwrap();
+        drop(f);
+
+        let err = restore_backup_impl(
+            &auto_lock,
+            &state,
+            oversized_path.to_str().unwrap().to_string(),
+            "backup-pass".to_string(),
+            RESTORE_CONFIRMATION_TOKEN.to_string(),
+        )
+        .unwrap_err();
+
+        assert_eq!(err.code, "IntegrityFailure");
+        assert!(!err.message.contains("oversized_backup.kivault"));
+    }
+
+    #[test]
+    fn test_command_backup_errors_do_not_leak_local_paths() {
+        let tmp = TempDir::new("cmd_backup_sanitize");
+        let (_active_path, auto_lock, state) =
+            setup_unlocked_vault(&tmp, "active.kivault", "active-pass-1", "My Active Vault");
+
+        let bad_ext = tmp.file("secret_folder_name_leak.txt");
+        let err = create_backup_impl(&auto_lock, &state, bad_ext.to_str().unwrap().to_string())
+            .unwrap_err();
+
+        assert_eq!(err.code, "InvalidInput");
+        assert!(!err.message.contains("secret_folder_name_leak"));
+        assert!(!err.message.contains("Temp"));
     }
 }

@@ -248,7 +248,7 @@ export const Settings: React.FC = () => {
     setBackupError(null);
     setBackupStatusMessage(null);
 
-    const dest = backupDestination.trim();
+    const dest = backupDestination;
     if (!dest) {
       setBackupError('Please select or specify a destination path for the backup.');
       return;
@@ -307,7 +307,7 @@ export const Settings: React.FC = () => {
     setRestoreError(null);
     setRestoreStatusMessage(null);
 
-    if (!restoreSource.trim()) {
+    if (!restoreSource) {
       setRestoreError('No backup file selected.');
       return;
     }
@@ -326,7 +326,7 @@ export const Settings: React.FC = () => {
 
     setRestoreLoading(true);
     try {
-      await restoreBackup(restoreSource.trim(), restorePassword, 'CONFIRM_RESTORE');
+      await restoreBackup(restoreSource, restorePassword, 'CONFIRM_RESTORE');
       // Clear password immediately on success
       setRestorePassword('');
       setRestoreConfirmation('');
