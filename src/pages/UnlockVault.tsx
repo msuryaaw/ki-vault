@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
 import { useVault } from '../stores/VaultContext';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
-import { KeyRound, PlusCircle, Shield } from 'lucide-react';
+import { FolderOpen, KeyRound, PlusCircle, Shield } from 'lucide-react';
 
 interface UnlockVaultProps {
   onSwitchToCreate?: () => void;
@@ -12,8 +13,25 @@ export const UnlockVault: React.FC<UnlockVaultProps> = ({ onSwitchToCreate }) =>
   const { status, unlockVault, loading, error, clearError } = useVault();
 
   const [password, setPassword] = useState('');
-  const [vaultPath, setVaultPath] = useState(status === 'Uninitialised' ? 'kivault.kivault' : '');
+  const [vaultPath, setVaultPath] = useState('');
   const [clientError, setClientError] = useState<string | null>(null);
+
+  const handleSelectVaultFile = async () => {
+    try {
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: 'KiVault Container', extensions: ['kivault'] }],
+      });
+      if (typeof selected === 'string' && selected.length > 0) {
+        setClientError(null);
+        clearError();
+        setVaultPath(selected);
+      }
+    } catch {
+      setClientError('Failed to open file picker dialog.');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,17 +74,30 @@ export const UnlockVault: React.FC<UnlockVaultProps> = ({ onSwitchToCreate }) =>
         className="rounded-xl border border-border bg-card p-6 shadow-xl space-y-4"
       >
         {status === 'Uninitialised' && (
-          <Input
-            label="Vault File Path"
-            value={vaultPath}
-            onChange={(e) => setVaultPath(e.target.value)}
-            onClear={() => setVaultPath('')}
-            placeholder="C:\Users\Name\Documents\KiVault\kivault.kivault"
-            helperText="Enter the full path to your vault file (.kivault)."
-            exampleText="e.g. C:\Users\Name\Documents\KiVault\kivault.kivault"
-            disabled={loading}
-            required
-          />
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-foreground">Vault File (.kivault)</label>
+            <div className="flex items-center gap-2">
+              <div className="flex-1 min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground truncate">
+                {vaultPath ? (
+                  <span title={vaultPath}>{vaultPath}</span>
+                ) : (
+                  <span className="text-muted-foreground">No vault file selected</span>
+                )}
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleSelectVaultFile}
+                disabled={loading}
+              >
+                <FolderOpen className="mr-1.5 h-3.5 w-3.5" /> Browse
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Select your encrypted .kivault container file.
+            </p>
+          </div>
         )}
 
         <Input
@@ -82,14 +113,20 @@ export const UnlockVault: React.FC<UnlockVaultProps> = ({ onSwitchToCreate }) =>
           required
         />
 
-        {(clientError || error) && (
-          <div className="rounded-lg border border-destructive/40 bg-destructive/15 p-3 text-xs text-destructive">
-            {clientError ||
-              (error?.code === 'AuthenticationFailed'
-                ? 'Incorrect master password or corrupted vault. Please verify your password.'
-                : error?.message)}
-          </div>
-        )}
+        <div
+          aria-live="polite"
+          className={`min-h-[3rem] rounded-lg border p-3 text-xs break-words ${
+            clientError || error
+              ? 'border-destructive/40 bg-destructive/15 text-destructive'
+              : 'border-transparent bg-transparent invisible'
+          }`}
+        >
+          {clientError ||
+            (error?.code === 'AuthenticationFailed'
+              ? 'Incorrect master password or corrupted vault. Please verify your password.'
+              : error?.message) ||
+            '\u00A0'}
+        </div>
 
         <Button type="submit" className="w-full" size="lg" loading={loading}>
           <KeyRound className="mr-2 h-4 w-4" /> Unlock Vault

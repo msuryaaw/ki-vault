@@ -18,7 +18,7 @@ const VaultContent: React.FC<{
   accountsInitialFavoriteOnly: boolean;
   onNavigateToFavorites: () => void;
 }> = ({ activeTab, setActiveTab, accountsInitialFavoriteOnly, onNavigateToFavorites }) => {
-  const { status, loading, refreshStatus } = useVault();
+  const { status, initializing, refreshStatus } = useVault();
 
   // Attach user activity listeners while vault is unlocked
   useAutoLockPing({
@@ -30,7 +30,7 @@ const VaultContent: React.FC<{
   // View mode when vault is uninitialised or locked: allows toggling between 'create' and 'unlock'
   const [viewMode, setViewMode] = useState<'create' | 'unlock'>('unlock');
 
-  if (loading && status === 'Uninitialised') {
+  if (initializing && status === 'Uninitialised') {
     return (
       <div className="flex flex-col items-center justify-center space-y-3 text-muted-foreground my-auto">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />

@@ -34,7 +34,7 @@ use zeroize::Zeroizing;
 use crate::errors::AppError;
 use crate::vault::operations::UnlockedVault;
 use crate::vault::sqlite::InMemoryDb;
-use crate::vault::storage::{read_vault, write_vault_atomic};
+use crate::vault::storage::{read_vault, write_vault_atomic, write_vault_atomic_create_new};
 
 // ─── Input length limits (api-contract.md §13) ────────────────────────────────
 
@@ -231,6 +231,10 @@ pub(crate) fn map_error(err: AppError) -> CommandError {
                 StorageError::Io(_) => {
                     CommandError::new("FileOperationFailed", "A file I/O error occurred.")
                 }
+                StorageError::DestinationAlreadyExists(_) => CommandError::new(
+                    "VaultAlreadyExists",
+                    "A vault file already exists at the specified path.",
+                ),
             }
         }
         AppError::Backup(ref e) => {
@@ -289,18 +293,32 @@ fn validate_vault_name(name: &str) -> std::result::Result<(), CommandError> {
 }
 
 fn validate_path(path: &str) -> std::result::Result<PathBuf, CommandError> {
-    let p = PathBuf::from(path);
-    if p.as_os_str().is_empty() {
+    if path.trim().is_empty() {
         return Err(CommandError::new(
             "InvalidInput",
             "Vault path must not be empty.",
         ));
     }
-    // Reject paths that are obviously invalid (directory separators only, etc.)
     if path.len() > 4096 {
         return Err(CommandError::new(
             "InvalidInput",
             "Vault path exceeds maximum allowed length.",
+        ));
+    }
+    let p = PathBuf::from(path);
+    match p.extension().and_then(|e| e.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("kivault") => {}
+        _ => {
+            return Err(CommandError::new(
+                "InvalidInput",
+                "Vault file must have a .kivault extension.",
+            ));
+        }
+    }
+    if p.is_dir() {
+        return Err(CommandError::new(
+            "InvalidInput",
+            "Vault path cannot be a directory.",
         ));
     }
     Ok(p)
@@ -396,8 +414,8 @@ pub fn create_vault_impl(
     )
     .map_err(map_error)?;
 
-    // 6. Atomically persist to disk
-    write_vault_atomic(&path, &container_bytes).map_err(map_error)?;
+    // 6. Atomically persist to disk (create-only: never overwrites existing destination)
+    write_vault_atomic_create_new(&path, &container_bytes).map_err(map_error)?;
 
     // 7. Transition to Locked
     let mut guard = state
@@ -1139,5 +1157,53 @@ mod tests {
         // Second unlock attempt while already Unlocked must fail
         let err = do_unlock(&shared, "pass").unwrap_err();
         assert_eq!(err.code, "VaultAlreadyExists");
+    }
+
+    // ── Test 11: invalid extension and directory rejected ────────────────────
+
+    #[test]
+    fn test_invalid_extension_and_directory_rejected() {
+        let tmp = TempDir::new("invalid_path");
+        let shared = build_shared_state();
+        let auto_lock = SharedAutoLock::new();
+
+        let txt_path = tmp
+            .path
+            .join("not_a_vault.txt")
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let err_create = do_create(&shared, &txt_path, "Vault", "pass1234").unwrap_err();
+        assert_eq!(err_create.code, "InvalidInput");
+
+        let err_unlock =
+            unlock_vault_impl(&auto_lock, &shared, "pass1234".into(), Some(txt_path)).unwrap_err();
+        assert_eq!(err_unlock.code, "InvalidInput");
+
+        let dir_path = tmp.path.join("folder.kivault");
+        std::fs::create_dir_all(&dir_path).unwrap();
+        let dir_str = dir_path.to_str().unwrap().to_owned();
+        let err_dir = do_create(&shared, &dir_str, "Vault", "pass1234").unwrap_err();
+        assert_eq!(err_dir.code, "InvalidInput");
+    }
+
+    // ── Test 12: path with spaces and Unicode supported ──────────────────────
+
+    #[test]
+    fn test_unicode_and_spaces_vault_path_roundtrip() {
+        let tmp = TempDir::new("unicode_spaces");
+        let unicode_path = tmp
+            .path
+            .join("My Vault 🔑 Café 2026.KIVAULT")
+            .to_str()
+            .unwrap()
+            .to_owned();
+        let shared = build_shared_state();
+
+        do_create(&shared, &unicode_path, "Unicode Vault", "pass1234").unwrap();
+        do_unlock(&shared, "pass1234").unwrap();
+
+        let summary = do_summary(&shared).unwrap();
+        assert_eq!(summary.vault_name, "Unicode Vault");
     }
 }

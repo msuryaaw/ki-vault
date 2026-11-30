@@ -243,11 +243,40 @@ pub fn write_vault_atomic(destination: &Path, container_bytes: &[u8]) -> Result<
     )
 }
 
+/// Write a new `.kivault` container atomically in create-only mode.
+///
+/// Guarantees that an existing destination file is never overwritten (never calls `ReplaceFileW`).
+pub fn write_vault_atomic_create_new(destination: &Path, container_bytes: &[u8]) -> Result<()> {
+    write_vault_atomic_create_new_with_observer(
+        destination,
+        container_bytes,
+        None::<fn(&Path) -> Result<()>>,
+    )
+}
+
+/// Internal create-only atomic writer allowing an optional observer hook on the flushed staging file.
+pub(crate) fn write_vault_atomic_create_new_with_observer<F: FnOnce(&Path) -> Result<()>>(
+    destination: &Path,
+    container_bytes: &[u8],
+    observer: Option<F>,
+) -> Result<()> {
+    write_vault_atomic_impl(destination, container_bytes, observer, true)
+}
+
 /// Internal atomic writer allowing an optional observer hook on the flushed staging file before atomic publication.
 pub fn write_vault_atomic_with_observer<F: FnOnce(&Path) -> Result<()>>(
     destination: &Path,
     container_bytes: &[u8],
     observer: Option<F>,
+) -> Result<()> {
+    write_vault_atomic_impl(destination, container_bytes, observer, false)
+}
+
+fn write_vault_atomic_impl<F: FnOnce(&Path) -> Result<()>>(
+    destination: &Path,
+    container_bytes: &[u8],
+    observer: Option<F>,
+    create_only: bool,
 ) -> Result<()> {
     // 1. Path safety checks
     validate_path_safety(destination)?;
@@ -281,6 +310,11 @@ pub fn write_vault_atomic_with_observer<F: FnOnce(&Path) -> Result<()>>(
     let _guard = OperationGuard::acquire(destination)?;
 
     let destination_existed = destination.exists();
+    if create_only && destination_existed {
+        return Err(
+            StorageError::DestinationAlreadyExists(destination.display().to_string()).into(),
+        );
+    }
 
     // 4. Create staging file exclusively (§12.1 #6)
     let mut options = OpenOptions::new();
@@ -322,15 +356,19 @@ pub fn write_vault_atomic_with_observer<F: FnOnce(&Path) -> Result<()>>(
         }
     }
 
-    // 6. Execute platform-specific atomic replacement
+    // 6. Execute platform-specific atomic publication
     #[cfg(windows)]
     {
-        atomic_replace_windows(
-            &staging_path,
-            destination,
-            &backup_path,
-            destination_existed,
-        )?;
+        if create_only {
+            atomic_create_new_windows(&staging_path, destination)?;
+        } else {
+            atomic_replace_windows(
+                &staging_path,
+                destination,
+                &backup_path,
+                destination_existed,
+            )?;
+        }
     }
 
     #[cfg(unix)]
@@ -549,6 +587,49 @@ mod win32 {
             .chain(std::iter::once(0))
             .collect()
     }
+}
+
+#[cfg(windows)]
+fn atomic_create_new_windows(staging: &Path, destination: &Path) -> Result<()> {
+    let staging_w = win32::to_wide(staging);
+    let dest_w = win32::to_wide(destination);
+
+    // Create-only: NEVER call ReplaceFileW. Use MoveFileExW with MOVEFILE_WRITE_THROUGH
+    // and WITHOUT MOVEFILE_REPLACE_EXISTING so any race creating destination fails safely.
+    let ret = unsafe {
+        win32::MoveFileExW(
+            staging_w.as_ptr(),
+            dest_w.as_ptr(),
+            win32::MOVEFILE_WRITE_THROUGH,
+        )
+    };
+
+    if ret == 0 {
+        let err = unsafe { win32::GetLastError() };
+        let _ = std::fs::remove_file(staging);
+        if err == 80 || err == 183 {
+            // ERROR_FILE_EXISTS (80) or ERROR_ALREADY_EXISTS (183)
+            return Err(
+                StorageError::DestinationAlreadyExists(destination.display().to_string()).into(),
+            );
+        }
+        return Err(StorageError::ReplacementFailed(format!(
+            "MoveFileExW (create-only) failed with Win32 error code {err}"
+        ))
+        .into());
+    }
+
+    // Post-publication verification: verify the published primary container integrity
+    // without deleting destination if verification fails.
+    let primary_bytes = std::fs::read(destination)?;
+    if let Err(e) = parse_container(&primary_bytes) {
+        return Err(StorageError::InvalidContainer(format!(
+            "Post-publication create-only primary verification failed: {e}"
+        ))
+        .into());
+    }
+
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -1119,5 +1200,127 @@ mod tests {
                 StorageError::InvalidContainer(_)
             ))
         ));
+    }
+
+    #[test]
+    fn test_create_new_first_creation_succeeds_and_opens() {
+        let guard = TempDirGuard::new("create_new_ok");
+        let dest = guard.path.join("new_vault.kivault");
+        let payload = make_test_sqlite_payload();
+        let container = create_vault(b"pass", 1000, 1, 1, &payload).unwrap();
+
+        write_vault_atomic_create_new(&dest, &container).unwrap();
+        assert!(dest.exists());
+        assert_eq!(read_vault(&dest).unwrap(), container);
+        assert!(!staging_path_for(&dest).exists());
+        assert!(!backup_path_for(&dest).exists());
+    }
+
+    #[test]
+    fn test_create_new_rejects_existing_destination_without_modification() {
+        let guard = TempDirGuard::new("create_new_exists");
+        let dest = guard.path.join("existing.kivault");
+        let payload = make_test_sqlite_payload();
+        let container1 = create_vault(b"pass1", 1000, 1, 1, &payload).unwrap();
+        let container2 = create_vault(b"pass2", 1001, 1, 1, &payload).unwrap();
+
+        write_vault_atomic_create_new(&dest, &container1).unwrap();
+        let res = write_vault_atomic_create_new(&dest, &container2);
+        assert!(matches!(
+            res,
+            Err(crate::errors::AppError::Storage(
+                StorageError::DestinationAlreadyExists(_)
+            ))
+        ));
+        assert_eq!(std::fs::read(&dest).unwrap(), container1);
+        assert!(!backup_path_for(&dest).exists());
+    }
+
+    #[test]
+    fn test_create_new_race_destination_created_before_publication_preserves_external() {
+        let guard = TempDirGuard::new("create_new_race");
+        let dest = guard.path.join("race.kivault");
+        let payload = make_test_sqlite_payload();
+        let container1 = create_vault(b"pass1", 1000, 1, 1, &payload).unwrap();
+        let external_bytes = b"external-process-created-this-file";
+
+        let dest_clone = dest.clone();
+        let res = write_vault_atomic_create_new_with_observer(
+            &dest,
+            &container1,
+            Some(move |_staging: &Path| {
+                // Simulate external process creating destination after initial check, before MoveFileExW
+                std::fs::write(&dest_clone, external_bytes)?;
+                Ok(())
+            }),
+        );
+
+        assert!(matches!(
+            res,
+            Err(crate::errors::AppError::Storage(
+                StorageError::DestinationAlreadyExists(_)
+            ))
+        ));
+        assert_eq!(std::fs::read(&dest).unwrap(), external_bytes);
+        assert!(!staging_path_for(&dest).exists());
+        assert!(!backup_path_for(&dest).exists());
+    }
+
+    #[test]
+    fn test_create_new_pre_publication_failure_cleans_staging() {
+        let guard = TempDirGuard::new("create_new_pre_fail");
+        let dest = guard.path.join("fail.kivault");
+        let payload = make_test_sqlite_payload();
+        let container = create_vault(b"pass", 1000, 1, 1, &payload).unwrap();
+
+        let res = write_vault_atomic_create_new_with_observer(
+            &dest,
+            &container,
+            Some(|_staging: &Path| {
+                Err(StorageError::Io(std::io::Error::other("injected failure")).into())
+            }),
+        );
+
+        assert!(res.is_err());
+        assert!(!dest.exists());
+        assert!(!staging_path_for(&dest).exists());
+    }
+
+    #[test]
+    fn test_create_new_concurrent_same_destination_exactly_one_succeeds() {
+        let guard = TempDirGuard::new("create_new_concurrent");
+        let dest = guard.path.join("concurrent.kivault");
+        let payload = make_test_sqlite_payload();
+        let container_a =
+            std::sync::Arc::new(create_vault(b"passA", 1000, 1, 1, &payload).unwrap());
+        let container_b =
+            std::sync::Arc::new(create_vault(b"passB", 1001, 1, 1, &payload).unwrap());
+
+        let dest_a = dest.clone();
+        let dest_b = dest.clone();
+        let ca = container_a.clone();
+        let cb = container_b.clone();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let b1 = barrier.clone();
+        let b2 = barrier;
+
+        let t1 = std::thread::spawn(move || {
+            b1.wait();
+            write_vault_atomic_create_new(&dest_a, &ca)
+        });
+        let t2 = std::thread::spawn(move || {
+            b2.wait();
+            write_vault_atomic_create_new(&dest_b, &cb)
+        });
+
+        let r1 = t1.join().unwrap();
+        let r2 = t2.join().unwrap();
+
+        let successes = [r1.is_ok(), r2.is_ok()].into_iter().filter(|&x| x).count();
+        assert_eq!(successes, 1, "Exactly one concurrent create_new must win");
+        let on_disk = std::fs::read(&dest).unwrap();
+        assert!(on_disk == *container_a || on_disk == *container_b);
+        assert!(!staging_path_for(&dest).exists());
+        assert!(!backup_path_for(&dest).exists());
     }
 }

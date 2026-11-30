@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
+import { save } from '@tauri-apps/plugin-dialog';
 import { useVault } from '../stores/VaultContext';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
-import { Shield, AlertTriangle, ArrowRight } from 'lucide-react';
+import { Shield, AlertTriangle, ArrowRight, FolderOpen } from 'lucide-react';
 
 interface CreateVaultProps {
   onSwitchToUnlock?: () => void;
@@ -13,10 +14,29 @@ export const CreateVault: React.FC<CreateVaultProps> = ({ onSwitchToUnlock }) =>
   const { createVault, loading, error, clearError } = useVault();
 
   const [vaultName, setVaultName] = useState('My KiVault');
-  const [vaultPath, setVaultPath] = useState('kivault.kivault');
+  const [vaultPath, setVaultPath] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [clientError, setClientError] = useState<string | null>(null);
+
+  const handleSelectSaveLocation = async () => {
+    try {
+      const selected = await save({
+        defaultPath: 'kivault.kivault',
+        filters: [{ name: 'KiVault Container', extensions: ['kivault'] }],
+      });
+      if (typeof selected === 'string' && selected.length > 0) {
+        setClientError(null);
+        clearError();
+        const normalized = selected.toLowerCase().endsWith('.kivault')
+          ? selected
+          : `${selected}.kivault`;
+        setVaultPath(normalized);
+      }
+    } catch {
+      setClientError('Failed to open save location dialog.');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,17 +101,32 @@ export const CreateVault: React.FC<CreateVaultProps> = ({ onSwitchToUnlock }) =>
           required
         />
 
-        <Input
-          label="Vault File Path"
-          value={vaultPath}
-          onChange={(e) => setVaultPath(e.target.value)}
-          onClear={() => setVaultPath('')}
-          placeholder="C:\Users\Name\Documents\KiVault\kivault.kivault"
-          helperText="Location where the encrypted container file (.kivault) will be saved."
-          exampleText="e.g. C:\Users\Name\Documents\KiVault\kivault.kivault or kivault.kivault"
-          disabled={loading}
-          required
-        />
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-foreground">
+            Vault Save Location (.kivault)
+          </label>
+          <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground truncate">
+              {vaultPath ? (
+                <span title={vaultPath}>{vaultPath}</span>
+              ) : (
+                <span className="text-muted-foreground">No save location selected</span>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={handleSelectSaveLocation}
+              disabled={loading}
+            >
+              <FolderOpen className="mr-1.5 h-3.5 w-3.5" /> Browse
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Choose a new .kivault file location. Existing vault files will not be overwritten.
+          </p>
+        </div>
 
         <div className="space-y-2">
           <Input

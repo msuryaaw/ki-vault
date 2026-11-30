@@ -111,6 +111,9 @@ pub enum StorageError {
 
     #[error("Staging candidate exists but primary vault is missing or invalid; automatic cleanup refused: {0}")]
     StaleStagingCannotBeCleaned(String),
+
+    #[error("Destination vault file already exists: {0}")]
+    DestinationAlreadyExists(String),
 }
 
 #[derive(Error, Debug)]

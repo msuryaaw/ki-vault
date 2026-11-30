@@ -11,6 +11,7 @@ import {
 interface VaultContextType {
   status: VaultStatus;
   summary: VaultSummary | null;
+  initializing: boolean;
   loading: boolean;
   error: CommandError | null;
   refreshStatus: (options?: { silent?: boolean }) => Promise<void>;
@@ -25,6 +26,7 @@ const VaultContext = createContext<VaultContextType | undefined>(undefined);
 export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [status, setStatus] = useState<VaultStatus>('Uninitialised');
   const [summary, setSummary] = useState<VaultSummary | null>(null);
+  const [initializing, setInitializing] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<CommandError | null>(null);
 
@@ -62,7 +64,7 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, []);
 
   useEffect(() => {
-    refreshStatus(true);
+    void refreshStatus(true).finally(() => setInitializing(false));
   }, [refreshStatus]);
 
   // Polling synchronization: only active when vault is Unlocked
@@ -132,6 +134,7 @@ export const VaultProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       value={{
         status,
         summary,
+        initializing,
         loading,
         error,
         refreshStatus,
