@@ -5,7 +5,6 @@ import {
   createAccount,
   updateAccount,
   deleteAccount,
-  listTags,
 } from '../services/domain';
 import type {
   AccountSummary,
@@ -14,14 +13,12 @@ import type {
   SortOrder,
   CreateAccountInput,
   UpdateAccountInput,
-  Tag,
 } from '../types/domain';
 import type { CommandError } from '../types/vault';
 import { Button } from '../components/Button';
 import { AccountDetailModal } from '../components/AccountDetailModal';
 import { AccountFormModal } from '../components/AccountFormModal';
 import { DeleteAccountModal } from '../components/DeleteAccountModal';
-import { TagManagerModal } from '../components/TagManagerModal';
 import { PlatformLogo } from '../components/PlatformLogo';
 import { Dropdown } from '../components/Dropdown';
 import {
@@ -37,7 +34,6 @@ import {
   ArrowUpDown,
   Plus,
   CheckCircle2,
-  Tag as TagIcon,
   X,
 } from 'lucide-react';
 
@@ -69,9 +65,6 @@ export const AccountList: React.FC<AccountListProps> = ({
   // Filters & Search
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedPlatformId, setSelectedPlatformId] = useState<string>('all');
-  const [selectedTagId, setSelectedTagId] = useState<string>('all');
-  const [tags, setTags] = useState<Tag[]>([]);
-  const [isTagModalOpen, setIsTagModalOpen] = useState(false);
   const [sortOrder, setSortOrder] = useState<SortOrder>('updated_at_desc');
   // Local favorite toggle (initialized from optional prop)
   const [localFavoriteOnly, setLocalFavoriteOnly] = useState<boolean>(initialFavoriteOnly);
@@ -88,16 +81,6 @@ export const AccountList: React.FC<AccountListProps> = ({
     }
   }, []);
 
-  // Load tags for the tag filter dropdown
-  const loadTagsList = useCallback(async () => {
-    try {
-      const data = await listTags();
-      setTags(data);
-    } catch {
-      // Tag dropdown will simply be empty if tags fail to load
-    }
-  }, []);
-
   // Fetch accounts based on query, filters, and sort order
   const fetchAccounts = useCallback(async () => {
     setLoading(true);
@@ -105,39 +88,22 @@ export const AccountList: React.FC<AccountListProps> = ({
     try {
       const trimmedQuery = searchQuery.trim();
       const platformFilter = selectedPlatformId === 'all' ? null : selectedPlatformId;
-      const tagFilter = selectedTagId === 'all' ? null : selectedTagId;
 
-      let data: AccountSummary[];
-      if (trimmedQuery.length > 0) {
-        // Use backend search_accounts with full filters and sort
-        data = await searchAccounts(
-          trimmedQuery,
-          {
-            platform_id: platformFilter,
-            tag_id: tagFilter,
-            favorite_only: effectiveFavoriteOnly ? true : null,
-          },
-          sortOrder
-        );
-      } else {
-        // Use searchAccounts with null query for filtering and sorting
-        data = await searchAccounts(
-          '',
-          {
-            platform_id: platformFilter,
-            tag_id: tagFilter,
-            favorite_only: effectiveFavoriteOnly ? true : null,
-          },
-          sortOrder
-        );
-      }
+      const data = await searchAccounts(
+        trimmedQuery,
+        {
+          platform_id: platformFilter,
+          favorite_only: effectiveFavoriteOnly ? true : null,
+        },
+        sortOrder
+      );
       setAccounts(data);
     } catch (err) {
       setError(err as CommandError);
     } finally {
       setLoading(false);
     }
-  }, [searchQuery, selectedPlatformId, selectedTagId, effectiveFavoriteOnly, sortOrder]);
+  }, [searchQuery, selectedPlatformId, effectiveFavoriteOnly, sortOrder]);
 
   // Manual refresh with minimum 500ms spinner duration
   const handleRefresh = async () => {
@@ -146,14 +112,12 @@ export const AccountList: React.FC<AccountListProps> = ({
     try {
       const trimmedQuery = searchQuery.trim();
       const platformFilter = selectedPlatformId === 'all' ? null : selectedPlatformId;
-      const tagFilter = selectedTagId === 'all' ? null : selectedTagId;
 
       await Promise.all([
         searchAccounts(
           trimmedQuery,
           {
             platform_id: platformFilter,
-            tag_id: tagFilter,
             favorite_only: effectiveFavoriteOnly ? true : null,
           },
           sortOrder
@@ -169,8 +133,7 @@ export const AccountList: React.FC<AccountListProps> = ({
 
   useEffect(() => {
     loadPlatformsList();
-    loadTagsList();
-  }, [loadPlatformsList, loadTagsList]);
+  }, [loadPlatformsList]);
 
   // Debounced search / query reload
   useEffect(() => {
@@ -296,16 +259,6 @@ export const AccountList: React.FC<AccountListProps> = ({
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setIsTagModalOpen(true)}
-            className="h-9 px-3 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <TagIcon className="h-3.5 w-3.5" />
-            Manage Tags
-          </Button>
-
-          <Button
-            variant="outline"
-            size="sm"
             onClick={handleRefresh}
             disabled={isRefreshing}
             title="Refresh account list"
@@ -324,7 +277,7 @@ export const AccountList: React.FC<AccountListProps> = ({
             }}
             className="h-9 px-3 gap-1.5 text-xs shadow-sm"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
             Add Account
           </Button>
         </div>
@@ -346,10 +299,10 @@ export const AccountList: React.FC<AccountListProps> = ({
         </div>
       )}
 
-      {/* Controls Bar: Search, Platform Filter, Tag Filter, Favorites Toggle, Sorting */}
+      {/* Controls Bar: Search, Platform Filter, Favorites Toggle, Sorting */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-card border border-border p-3.5 rounded-xl shadow-xs">
         {/* Search Input */}
-        <div className="relative sm:col-span-2 lg:col-span-4 flex items-center">
+        <div className="relative sm:col-span-2 lg:col-span-6 flex items-center">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
           <input
             type="text"
@@ -382,23 +335,6 @@ export const AccountList: React.FC<AccountListProps> = ({
               ...platforms.map((p) => ({
                 value: p.id,
                 label: `${p.name} (${p.account_count})`,
-              })),
-            ]}
-          />
-        </div>
-
-        {/* Tag Filter */}
-        <div className="relative lg:col-span-2 flex items-center">
-          <Dropdown
-            value={selectedTagId}
-            onChange={(val) => setSelectedTagId(val)}
-            prefixIcon={<TagIcon className="h-3.5 w-3.5" />}
-            ariaLabel="Filter accounts by tag"
-            options={[
-              { value: 'all', label: `All Tags (${tags.length})` },
-              ...tags.map((t) => ({
-                value: t.id,
-                label: `#${t.name}`,
               })),
             ]}
           />
@@ -465,26 +401,25 @@ export const AccountList: React.FC<AccountListProps> = ({
           <h3 className="text-sm font-semibold text-foreground">
             {effectiveFavoriteOnly
               ? 'No favorite accounts found'
-              : searchQuery.trim() || selectedPlatformId !== 'all' || selectedTagId !== 'all'
+              : searchQuery.trim() || selectedPlatformId !== 'all'
                 ? 'No accounts match your search/filter criteria'
                 : 'No accounts stored in this vault'}
           </h3>
           <p className="text-xs text-muted-foreground max-w-sm mt-1 mb-5">
             {effectiveFavoriteOnly
               ? 'Mark accounts as favorite with the star icon to see them here.'
-              : searchQuery.trim() || selectedPlatformId !== 'all' || selectedTagId !== 'all'
-                ? 'Try adjusting your search query or selecting a different platform or tag.'
+              : searchQuery.trim() || selectedPlatformId !== 'all'
+                ? 'Try adjusting your search query or selecting a different platform.'
                 : 'Add platforms and accounts to organize your passwords securely.'}
           </p>
 
-          {searchQuery.trim() || selectedPlatformId !== 'all' || selectedTagId !== 'all' ? (
+          {searchQuery.trim() || selectedPlatformId !== 'all' ? (
             <Button
               variant="outline"
               size="sm"
               onClick={() => {
                 setSearchQuery('');
                 setSelectedPlatformId('all');
-                setSelectedTagId('all');
                 setLocalFavoriteOnly(false);
               }}
               className="text-xs h-8"
@@ -624,16 +559,6 @@ export const AccountList: React.FC<AccountListProps> = ({
         onClose={() => setDeletingAccount(null)}
         onConfirm={handleDeleteAccount}
         loading={actionLoading}
-      />
-
-      {/* Tag Manager Modal (Phase 7 Step 1) */}
-      <TagManagerModal
-        isOpen={isTagModalOpen}
-        onClose={() => setIsTagModalOpen(false)}
-        onTagsUpdated={() => {
-          loadTagsList();
-          fetchAccounts();
-        }}
       />
     </div>
   );

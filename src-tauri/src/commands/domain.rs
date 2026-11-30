@@ -21,7 +21,6 @@ use crate::commands::vault::{lock_state, map_error, CommandError, SharedVaultSta
 use crate::platforms::{
     CreatePlatformParams, Platform, PlatformRepository, PlatformSummary, UpdatePlatformParams,
 };
-use crate::tags::{Tag, TagRepository};
 
 fn current_unix_timestamp() -> i64 {
     std::time::SystemTime::now()
@@ -522,145 +521,12 @@ pub fn delete_account(
     }
 }
 
-// ─── Tag Commands (api-contract.md §8) ────────────────────────────────────────
-
-/// `create_tag` command (api-contract.md §8).
-#[tauri::command]
-pub fn create_tag(
-    state: State<'_, SharedVaultState>,
-    name: String,
-) -> std::result::Result<Tag, CommandError> {
-    validate_string_bound(&name, "Tag name", MAX_TAG_NAME_LEN, true)?;
-
-    let guard = lock_state(&state)?;
-    match &*guard {
-        VaultState::Unlocked { vault, .. } => {
-            let repo = TagRepository::new(&vault.db);
-            repo.create(&name, current_unix_timestamp())
-                .map_err(map_error)
-        }
-        _ => Err(CommandError::new(
-            "VaultLocked",
-            "The vault must be unlocked to perform this operation.",
-        )),
-    }
-}
-
-/// `list_tags` command (api-contract.md §8).
-#[tauri::command]
-pub fn list_tags(
-    state: State<'_, SharedVaultState>,
-) -> std::result::Result<Vec<Tag>, CommandError> {
-    let guard = lock_state(&state)?;
-    match &*guard {
-        VaultState::Unlocked { vault, .. } => {
-            let repo = TagRepository::new(&vault.db);
-            repo.list().map_err(map_error)
-        }
-        _ => Err(CommandError::new(
-            "VaultLocked",
-            "The vault must be unlocked to perform this operation.",
-        )),
-    }
-}
-
-/// `rename_tag` command (api-contract.md §8).
-#[tauri::command]
-pub fn rename_tag(
-    state: State<'_, SharedVaultState>,
-    tag_id: String,
-    name: String,
-) -> std::result::Result<Tag, CommandError> {
-    validate_string_bound(&tag_id, "Tag ID", MAX_ID_LEN, true)?;
-    validate_string_bound(&name, "Tag name", MAX_TAG_NAME_LEN, true)?;
-
-    let guard = lock_state(&state)?;
-    match &*guard {
-        VaultState::Unlocked { vault, .. } => {
-            let repo = TagRepository::new(&vault.db);
-            repo.rename(&tag_id, &name).map_err(map_error)
-        }
-        _ => Err(CommandError::new(
-            "VaultLocked",
-            "The vault must be unlocked to perform this operation.",
-        )),
-    }
-}
-
-/// `delete_tag` command (api-contract.md §8).
-#[tauri::command]
-pub fn delete_tag(
-    state: State<'_, SharedVaultState>,
-    tag_id: String,
-) -> std::result::Result<(), CommandError> {
-    validate_string_bound(&tag_id, "Tag ID", MAX_ID_LEN, true)?;
-
-    let guard = lock_state(&state)?;
-    match &*guard {
-        VaultState::Unlocked { vault, .. } => {
-            let repo = TagRepository::new(&vault.db);
-            repo.delete(&tag_id).map_err(map_error)
-        }
-        _ => Err(CommandError::new(
-            "VaultLocked",
-            "The vault must be unlocked to perform this operation.",
-        )),
-    }
-}
-
-/// `assign_tag` command (api-contract.md §8).
-#[tauri::command]
-pub fn assign_tag(
-    state: State<'_, SharedVaultState>,
-    account_id: String,
-    tag_id: String,
-) -> std::result::Result<(), CommandError> {
-    validate_string_bound(&account_id, "Account ID", MAX_ID_LEN, true)?;
-    validate_string_bound(&tag_id, "Tag ID", MAX_ID_LEN, true)?;
-
-    let guard = lock_state(&state)?;
-    match &*guard {
-        VaultState::Unlocked { vault, .. } => {
-            let repo = TagRepository::new(&vault.db);
-            repo.assign_to_account(&account_id, &tag_id)
-                .map_err(map_error)
-        }
-        _ => Err(CommandError::new(
-            "VaultLocked",
-            "The vault must be unlocked to perform this operation.",
-        )),
-    }
-}
-
-/// `remove_tag` command (api-contract.md §8).
-#[tauri::command]
-pub fn remove_tag(
-    state: State<'_, SharedVaultState>,
-    account_id: String,
-    tag_id: String,
-) -> std::result::Result<(), CommandError> {
-    validate_string_bound(&account_id, "Account ID", MAX_ID_LEN, true)?;
-    validate_string_bound(&tag_id, "Tag ID", MAX_ID_LEN, true)?;
-
-    let guard = lock_state(&state)?;
-    match &*guard {
-        VaultState::Unlocked { vault, .. } => {
-            let repo = TagRepository::new(&vault.db);
-            repo.remove_from_account(&account_id, &tag_id)
-                .map_err(map_error)
-        }
-        _ => Err(CommandError::new(
-            "VaultLocked",
-            "The vault must be unlocked to perform this operation.",
-        )),
-    }
-}
-
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tags::{Tag, TagRepository};
     use crate::vault::operations::UnlockedVault;
     use crate::vault::sqlite::InMemoryDb;
     use std::path::PathBuf;

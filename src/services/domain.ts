@@ -17,7 +17,6 @@ import type {
   SecuritySettings,
   PasswordGeneratorSettings,
   VaultSettings,
-  Tag,
   Logo,
   LogoSummary,
   ActivityNotificationResponse,
@@ -30,14 +29,13 @@ import { normalizeError } from './vault';
  */
 export async function listAccounts(
   platformId?: string | null,
-  favoriteOnly?: boolean | null,
-  tagId?: string | null
+  favoriteOnly?: boolean | null
 ): Promise<AccountSummary[]> {
   try {
     return await invoke<AccountSummary[]>('list_accounts', {
       platformId: platformId || null,
       favoriteOnly: favoriteOnly !== undefined ? favoriteOnly : null,
-      tagId: tagId || null,
+      tagId: null,
     });
   } catch (err) {
     throw normalizeError(err);
@@ -91,8 +89,8 @@ export async function createAccount(input: CreateAccountInput): Promise<AccountD
       notes: input.notes || null,
       logoId: input.logo_id || null,
       favorite: input.favorite,
-      tags: input.tags || null,
-      customFields: input.custom_fields || null,
+      tags: null,
+      customFields: null,
     });
   } catch (err) {
     throw normalizeError(err);
@@ -347,74 +345,6 @@ export async function updatePasswordGeneratorSettings(
     return await invoke<PasswordGeneratorSettings>('update_password_generator_settings', {
       settings,
     });
-  } catch (err) {
-    throw normalizeError(err);
-  }
-}
-
-// ─── Tag Commands (docs/api-contract.md §8) ───────────────────────────────────
-
-/**
- * Creates a new tag.
- */
-export async function createTag(name: string): Promise<Tag> {
-  try {
-    return await invoke<Tag>('create_tag', { name });
-  } catch (err) {
-    throw normalizeError(err);
-  }
-}
-
-/**
- * Lists all tags in the vault.
- */
-export async function listTags(): Promise<Tag[]> {
-  try {
-    return await invoke<Tag[]>('list_tags');
-  } catch (err) {
-    throw normalizeError(err);
-  }
-}
-
-/**
- * Renames an existing tag.
- */
-export async function renameTag(tagId: string, name: string): Promise<Tag> {
-  try {
-    return await invoke<Tag>('rename_tag', { tagId, name });
-  } catch (err) {
-    throw normalizeError(err);
-  }
-}
-
-/**
- * Deletes a tag and cascades removal of tag assignments.
- */
-export async function deleteTag(tagId: string): Promise<void> {
-  try {
-    await invoke<void>('delete_tag', { tagId });
-  } catch (err) {
-    throw normalizeError(err);
-  }
-}
-
-/**
- * Assigns a tag to an account.
- */
-export async function assignTag(accountId: string, tagId: string): Promise<void> {
-  try {
-    await invoke<void>('assign_tag', { accountId, tagId });
-  } catch (err) {
-    throw normalizeError(err);
-  }
-}
-
-/**
- * Removes a tag assignment from an account.
- */
-export async function removeTag(accountId: string, tagId: string): Promise<void> {
-  try {
-    await invoke<void>('remove_tag', { accountId, tagId });
   } catch (err) {
     throw normalizeError(err);
   }

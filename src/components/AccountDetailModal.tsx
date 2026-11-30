@@ -19,14 +19,12 @@ import {
   Check,
   ExternalLink,
   User,
-  Tag as TagIcon,
   FileText,
   Star,
   Lock,
   AlertCircle,
   RefreshCw,
   Shield,
-  Layers,
   Edit2,
   Trash2,
 } from 'lucide-react';
@@ -453,113 +451,6 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                   </div>
                 </div>
               </div>
-
-              {/* Tags Section */}
-              {detail.tags.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <TagIcon className="h-3.5 w-3.5" />
-                    Tags
-                  </h3>
-                  <div className="flex flex-wrap gap-1.5">
-                    {detail.tags.map((tag) => (
-                      <span
-                        key={tag.id}
-                        className="text-xs px-2.5 py-1 rounded-md bg-secondary text-secondary-foreground border border-border/80 font-medium"
-                      >
-                        #{tag.name}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Custom Fields Section */}
-              {detail.custom_fields.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                    <Layers className="h-3.5 w-3.5" />
-                    Custom Fields
-                  </h3>
-                  <div className="space-y-2">
-                    {detail.custom_fields.map((cf) => {
-                      const isRevealed = !!revealedSecrets[cf.field_name];
-                      const isCopied = copiedField === cf.field_name;
-
-                      return (
-                        <div
-                          key={cf.id}
-                          className="bg-background/80 border border-border/80 rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-2"
-                        >
-                          <div className="space-y-0.5 min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-semibold text-foreground">
-                                {cf.field_name}
-                              </span>
-                              {cf.is_sensitive && (
-                                <span className="text-[10px] text-amber-500 bg-amber-500/10 px-1.5 py-0.2 rounded font-mono uppercase">
-                                  Sensitive
-                                </span>
-                              )}
-                              <span className="text-[10px] text-muted-foreground bg-muted px-1.5 py-0.2 rounded font-mono">
-                                {cf.field_type}
-                              </span>
-                            </div>
-
-                            <div className="text-xs font-mono text-muted-foreground truncate">
-                              {cf.is_sensitive ? (
-                                isRevealed ? (
-                                  <span className="text-foreground">
-                                    {revealedSecrets[cf.field_name]}
-                                  </span>
-                                ) : (
-                                  <span className="tracking-widest">••••••••</span>
-                                )
-                              ) : (
-                                <span className="text-foreground">{cf.field_value}</span>
-                              )}
-                            </div>
-                          </div>
-
-                          {cf.is_sensitive && (
-                            <div className="flex items-center gap-1.5 shrink-0 self-end md:self-center">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleToggleReveal(cf.field_name)}
-                                className="h-7 px-2 text-xs gap-1"
-                              >
-                                {isRevealed ? (
-                                  <EyeOff className="h-3 w-3" />
-                                ) : (
-                                  <Eye className="h-3 w-3" />
-                                )}
-                                <span>{isRevealed ? 'Hide' : 'Reveal'}</span>
-                              </Button>
-
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => handleCopySecret(cf.field_name)}
-                                className="h-7 px-2 text-xs gap-1"
-                              >
-                                {isCopied ? (
-                                  <Check className="h-3 w-3 text-emerald-500" />
-                                ) : (
-                                  <Copy className="h-3 w-3" />
-                                )}
-                                <span>{isCopied ? 'Copied' : 'Copy'}</span>
-                              </Button>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
 
               {/* Notes Section */}
               {account.notes && (

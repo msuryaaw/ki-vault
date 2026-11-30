@@ -34,35 +34,10 @@ export interface Account {
 }
 
 /**
- * Tag associated with accounts.
- */
-export interface Tag {
-  id: string;
-  name: string;
-  created_at: number;
-}
-
-/**
- * Custom field attached to an account.
- */
-export interface CustomField {
-  id: string;
-  account_id: string;
-  field_name: string;
-  field_value: string;
-  field_type: string;
-  is_sensitive: boolean;
-  created_at: number;
-  updated_at: number;
-}
-
-/**
  * Detailed account representation returned by `get_account_detail`.
  */
 export interface AccountDetail {
   account: Account;
-  tags: Tag[];
-  custom_fields: CustomField[];
 }
 
 /**
@@ -71,18 +46,6 @@ export interface AccountDetail {
 export interface ListAccountsFilter {
   platform_id?: string | null;
   favorite_only?: boolean | null;
-  tag_id?: string | null;
-}
-
-/**
- * Custom field parameter for account creation.
- * Mirrors Rust `crate::accounts::CreateCustomFieldParamsInput`.
- */
-export interface CreateCustomFieldInput {
-  field_name: string;
-  field_value: string;
-  field_type?: string | null;
-  is_sensitive?: boolean | null;
 }
 
 /**
@@ -99,8 +62,6 @@ export interface CreateAccountInput {
   notes?: string | null;
   logo_id?: string | null;
   favorite: boolean;
-  tags?: string[] | null;
-  custom_fields?: CreateCustomFieldInput[] | null;
 }
 
 /**

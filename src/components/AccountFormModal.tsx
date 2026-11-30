@@ -1,16 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import type {
   PlatformSummary,
   AccountDetail,
   CreateAccountInput,
   UpdateAccountInput,
-  CreateCustomFieldInput,
-  Tag,
 } from '../types/domain';
-import { listTags, createTag, assignTag, removeTag } from '../services/domain';
 import { Button } from './Button';
 import { Input } from './Input';
-import { TagSelector } from './TagSelector';
 import { LogoManagerModal } from './LogoManagerModal';
 import { PlatformLogo } from './PlatformLogo';
 import { Dropdown } from './Dropdown';
@@ -18,12 +14,9 @@ import {
   User,
   Globe,
   Star,
-  Plus,
-  Trash2,
   X,
   FileText,
   AlertCircle,
-  Layers,
   Lock,
   Image as ImageIcon,
 } from 'lucide-react';
@@ -65,32 +58,10 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
   const [logoId, setLogoId] = useState<string | null>(null);
   const [isLogoModalOpen, setIsLogoModalOpen] = useState(false);
 
-  // Tags State
-  const [availableTags, setAvailableTags] = useState<Tag[]>([]);
-  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
-
-  // Custom Fields (for creation)
-  const [customFields, setCustomFields] = useState<CreateCustomFieldInput[]>([]);
-
   // Client validation / submission error
   const [clientError, setClientError] = useState<string | null>(null);
 
   const isEditing = Boolean(initialAccount);
-
-  const loadTags = useCallback(async () => {
-    try {
-      const tags = await listTags();
-      setAvailableTags(tags);
-    } catch {
-      // Non-critical background fetch failure
-    }
-  }, []);
-
-  useEffect(() => {
-    if (isOpen) {
-      loadTags();
-    }
-  }, [isOpen, loadTags]);
 
   useEffect(() => {
     if (initialAccount) {
@@ -103,8 +74,6 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
       setFavorite(initialAccount.account.is_favorite);
       setNotes(initialAccount.account.notes || '');
       setLogoId(initialAccount.account.logo_id || null);
-      setSelectedTagIds(initialAccount.tags ? initialAccount.tags.map((t) => t.id) : []);
-      setCustomFields([]); // Custom fields in edit mode are read-only from Step 5
     } else {
       setPlatformId(defaultPlatformId || (platforms.length > 0 ? platforms[0].id : ''));
       setDisplayName('');
@@ -115,46 +84,11 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
       setFavorite(false);
       setNotes('');
       setLogoId(null);
-      setSelectedTagIds([]);
-      setCustomFields([]);
     }
     setClientError(null);
   }, [initialAccount, defaultPlatformId, platforms, isOpen]);
 
-  const handleCreateNewTag = async (name: string): Promise<Tag | null> => {
-    try {
-      const created = await createTag(name);
-      setAvailableTags((prev) => [...prev, created]);
-      return created;
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to create tag.';
-      setClientError(msg);
-      return null;
-    }
-  };
-
   if (!isOpen) return null;
-
-  const handleAddCustomField = () => {
-    setCustomFields([
-      ...customFields,
-      { field_name: '', field_value: '', field_type: 'text', is_sensitive: true },
-    ]);
-  };
-
-  const handleRemoveCustomField = (index: number) => {
-    setCustomFields(customFields.filter((_, i) => i !== index));
-  };
-
-  const handleCustomFieldChange = (
-    index: number,
-    field: keyof CreateCustomFieldInput,
-    value: string | boolean
-  ) => {
-    const updated = [...customFields];
-    updated[index] = { ...updated[index], [field]: value };
-    setCustomFields(updated);
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,14 +111,6 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
       return;
     }
 
-    // Validate custom fields
-    for (const cf of customFields) {
-      if (!cf.field_name.trim()) {
-        setClientError('Custom field name cannot be empty.');
-        return;
-      }
-    }
-
     try {
       if (isEditing && initialAccount) {
         const updatePayload: UpdateAccountInput = {
@@ -204,18 +130,6 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
         }
 
         await onSubmitUpdate(initialAccount.account.id, updatePayload);
-
-        // Reconcile tag assignments
-        const prevTagIds = initialAccount.tags ? initialAccount.tags.map((t) => t.id) : [];
-        const addedTags = selectedTagIds.filter((id) => !prevTagIds.includes(id));
-        const removedTags = prevTagIds.filter((id) => !selectedTagIds.includes(id));
-
-        for (const tagId of addedTags) {
-          await assignTag(initialAccount.account.id, tagId).catch(() => {});
-        }
-        for (const tagId of removedTags) {
-          await removeTag(initialAccount.account.id, tagId).catch(() => {});
-        }
       } else {
         const createPayload: CreateAccountInput = {
           platform_id: platformId,
@@ -227,8 +141,6 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
           notes: notes.trim() || null,
           logo_id: logoId,
           favorite,
-          tags: selectedTagIds.length > 0 ? selectedTagIds : null,
-          custom_fields: customFields.length > 0 ? customFields : null,
         };
 
         await onSubmitCreate(createPayload);
@@ -447,96 +359,6 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
           </div>
 
           {/* Section: Custom Fields (Creation only) */}
-          {!isEditing && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Layers className="h-3.5 w-3.5" />
-                  Custom Fields ({customFields.length})
-                </h3>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddCustomField}
-                  className="h-7 text-xs px-2 gap-1"
-                >
-                  <Plus className="h-3 w-3" /> Add Field
-                </Button>
-              </div>
-
-              {customFields.length > 0 && (
-                <div className="space-y-2">
-                  {customFields.map((cf, idx) => (
-                    <div
-                      key={idx}
-                      className="grid grid-cols-12 gap-2 bg-background border border-border p-2.5 rounded-lg items-center"
-                    >
-                      <div className="col-span-4">
-                        <input
-                          type="text"
-                          placeholder="Field Name (e.g. PIN)"
-                          value={cf.field_name}
-                          onChange={(e) =>
-                            handleCustomFieldChange(idx, 'field_name', e.target.value)
-                          }
-                          className="w-full bg-card border border-input rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                          required
-                        />
-                      </div>
-                      <div className="col-span-4">
-                        <input
-                          type={cf.is_sensitive ? 'password' : 'text'}
-                          placeholder="Field Value"
-                          value={cf.field_value}
-                          onChange={(e) =>
-                            handleCustomFieldChange(idx, 'field_value', e.target.value)
-                          }
-                          className="w-full bg-card border border-input rounded px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono"
-                          required
-                        />
-                      </div>
-                      <div className="col-span-3 flex items-center gap-1.5">
-                        <label className="text-[11px] text-muted-foreground flex items-center gap-1 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(cf.is_sensitive)}
-                            onChange={(e) =>
-                              handleCustomFieldChange(idx, 'is_sensitive', e.target.checked)
-                            }
-                            className="rounded border-input text-primary"
-                          />
-                          Sensitive
-                        </label>
-                      </div>
-                      <div className="col-span-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveCustomField(idx)}
-                          className="text-muted-foreground hover:text-destructive p-1 rounded"
-                          title="Remove field"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Section: Tags */}
-          <div className="pt-1">
-            <TagSelector
-              availableTags={availableTags}
-              selectedTagIds={selectedTagIds}
-              onChange={setSelectedTagIds}
-              onCreateTag={handleCreateNewTag}
-              disabled={loading}
-            />
-          </div>
-
           {/* Section: Notes */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">

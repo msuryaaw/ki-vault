@@ -475,6 +475,150 @@ fn test_integration_encrypted_db_persistence_mutation_roundtrip() {
 }
 
 #[test]
+fn test_legacy_tags_and_custom_fields_retained_across_crud_save_and_backup_restore() {
+    use ki_vault_lib::accounts::{AccountRepository, CreateAccountParams, UpdateAccountParams};
+    use ki_vault_lib::backup::{
+        create_encrypted_snapshot, restore_from_backup, RESTORE_CONFIRMATION_TOKEN,
+    };
+    use ki_vault_lib::custom_fields::{CreateCustomFieldParams, CustomFieldRepository};
+    use ki_vault_lib::platforms::{CreatePlatformParams, PlatformRepository};
+    use ki_vault_lib::tags::TagRepository;
+
+    let tmp_dir =
+        std::env::temp_dir().join(format!("kivault_legacy_retention_{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let vault_path = tmp_dir.join("legacy.kivault");
+    let backup_path = tmp_dir.join("legacy_backup.kivault");
+
+    let password = b"legacy-retention-pass-123";
+    let db = InMemoryDb::create_empty().unwrap();
+    let legacy_acc_id: String;
+    {
+        let plat_repo = PlatformRepository::new(&db);
+        let acc_repo = AccountRepository::new(&db);
+        let tag_repo = TagRepository::new(&db);
+        let cf_repo = CustomFieldRepository::new(&db);
+
+        let plat = plat_repo
+            .create(
+                CreatePlatformParams {
+                    name: "LegacyPlatform".into(),
+                    category: None,
+                    website: None,
+                    logo_id: None,
+                },
+                1000,
+            )
+            .unwrap();
+        let acc = acc_repo
+            .create(
+                CreateAccountParams {
+                    platform_id: plat.id.clone(),
+                    display_name: Some("Legacy Account".into()),
+                    username: Some("legacy_user".into()),
+                    email: None,
+                    password: Some("legacy_pw".into()),
+                    url: None,
+                    notes: None,
+                    logo_id: None,
+                    is_favorite: false,
+                    tag_ids: vec![],
+                    custom_fields: vec![],
+                },
+                1000,
+            )
+            .unwrap();
+        legacy_acc_id = acc.account.id.clone();
+
+        let tag = tag_repo.create("SENTINEL_TAG_1", 1000).unwrap();
+        tag_repo.assign_to_account(&legacy_acc_id, &tag.id).unwrap();
+        cf_repo
+            .create(
+                CreateCustomFieldParams {
+                    account_id: legacy_acc_id.clone(),
+                    field_name: "SENTINEL_CF_NAME".into(),
+                    field_value: "SENTINEL_CF_VALUE".into(),
+                    field_type: Some("text".into()),
+                    is_sensitive: Some(true),
+                },
+                1000,
+            )
+            .unwrap();
+    }
+
+    let image = db.to_image().unwrap();
+    let container = create_vault(password, 1000, 1, 1, &image).unwrap();
+    write_vault_atomic(&vault_path, &container).unwrap();
+
+    // Reopen, update standard fields, create a new account without tags/custom_fields, save, backup, restore
+    let disk_bytes = read_vault(&vault_path).unwrap();
+    let mut unlocked = unlock_vault(&disk_bytes, password).unwrap();
+    {
+        let acc_repo = AccountRepository::new(&unlocked.db);
+        acc_repo
+            .update(
+                &legacy_acc_id,
+                UpdateAccountParams {
+                    display_name: Some(Some("Updated Legacy Account".to_string())),
+                    username: None,
+                    email: None,
+                    password: None,
+                    url: None,
+                    notes: Some(Some("Updated note".to_string())),
+                    logo_id: None,
+                    is_favorite: Some(true),
+                    platform_id: None,
+                },
+                2000,
+            )
+            .unwrap();
+    }
+    let saved = unlocked.save_to_container().unwrap();
+    write_vault_atomic(&vault_path, &saved).unwrap();
+
+    // Backup & Restore
+    create_encrypted_snapshot(&mut unlocked, &backup_path).unwrap();
+    let backup_bytes = read_vault(&backup_path).unwrap();
+    restore_from_backup(
+        &backup_bytes,
+        password,
+        &mut unlocked,
+        &vault_path,
+        RESTORE_CONFIRMATION_TOKEN,
+    )
+    .unwrap();
+
+    // Verify legacy records are 100% preserved in SQLite
+    let conn = unlocked.db.conn().unwrap();
+    let tag_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM tags WHERE name = 'SENTINEL_TAG_1';",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let link_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM account_tags WHERE account_id = ?1;",
+            [&legacy_acc_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let cf_count: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM custom_fields WHERE account_id = ?1 AND field_name = 'SENTINEL_CF_NAME' AND field_value = 'SENTINEL_CF_VALUE';",
+            [&legacy_acc_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tag_count, 1);
+    assert_eq!(link_count, 1);
+    assert_eq!(cf_count, 1);
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
 fn test_integration_persistence_preserves_old_vault_on_save_failure() {
     let guard = TestDirGuard::new("save_failure_preservation");
     let dest = guard.path.join("original.kivault");

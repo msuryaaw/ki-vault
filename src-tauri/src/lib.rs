@@ -16,9 +16,8 @@ pub mod vault;
 
 use commands::backup::{create_backup, restore_backup};
 use commands::domain::{
-    assign_tag, create_account, create_platform, create_tag, delete_account, delete_platform,
-    delete_tag, get_account_detail, get_platform, list_accounts, list_platforms, list_tags,
-    remove_tag, rename_tag, search_accounts, update_account, update_platform,
+    create_account, create_platform, delete_account, delete_platform, get_account_detail,
+    get_platform, list_accounts, list_platforms, search_accounts, update_account, update_platform,
 };
 use commands::logos::{
     assign_logo, delete_logo, get_logo, import_logo, list_logos, rename_logo, replace_logo,
@@ -71,12 +70,6 @@ pub fn run() {
             get_account_detail,
             update_account,
             delete_account,
-            create_tag,
-            list_tags,
-            rename_tag,
-            delete_tag,
-            assign_tag,
-            remove_tag,
             reveal_secret,
             copy_secret,
             generate_password,
@@ -126,12 +119,6 @@ pub fn create_test_app() -> (
             get_account_detail,
             update_account,
             delete_account,
-            create_tag,
-            list_tags,
-            rename_tag,
-            delete_tag,
-            assign_tag,
-            remove_tag,
             reveal_secret,
             copy_secret,
             generate_password,
