@@ -30,7 +30,7 @@ use commands::settings::{
 };
 use commands::vault::{
     change_master_password, create_vault, get_vault_status, get_vault_summary, lock_vault,
-    unlock_vault, SharedAutoLock, SharedVaultState,
+    rename_vault, unlock_vault, SharedAutoLock, SharedVaultState,
 };
 
 use tauri::Manager;
@@ -58,6 +58,7 @@ pub fn run() {
             lock_vault,
             get_vault_status,
             get_vault_summary,
+            rename_vault,
             change_master_password,
             create_platform,
             list_platforms,
@@ -107,6 +108,7 @@ pub fn create_test_app() -> (
             lock_vault,
             get_vault_status,
             get_vault_summary,
+            rename_vault,
             change_master_password,
             create_platform,
             list_platforms,

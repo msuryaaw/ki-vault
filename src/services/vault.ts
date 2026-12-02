@@ -146,3 +146,15 @@ export async function restoreBackup(
     throw normalizeError(err);
   }
 }
+
+/**
+ * Renames the active unlocked vault's display name in vault_metadata.
+ * Persists atomically without changing the physical .kivault file path.
+ */
+export async function renameVault(newName: string): Promise<void> {
+  try {
+    await invoke<void>('rename_vault', { newName });
+  } catch (err) {
+    throw normalizeError(err);
+  }
+}

@@ -67,6 +67,7 @@ export const VaultStatusView: React.FC = () => {
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
     setError(null);
+    const startedAt = Date.now();
     try {
       const [, [sec, health]] = await Promise.all([
         refreshStatus({ silent: true }),
@@ -77,6 +78,10 @@ export const VaultStatusView: React.FC = () => {
     } catch (err) {
       setError(err as CommandError);
     } finally {
+      const remainingMs = 500 - (Date.now() - startedAt);
+      if (remainingMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remainingMs));
+      }
       setIsRefreshing(false);
     }
   };

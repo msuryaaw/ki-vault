@@ -73,10 +73,7 @@ export const CreateVault: React.FC<CreateVaultProps> = ({ onSwitchToUnlock }) =>
 
   return (
     <div className="w-full max-w-md mx-auto space-y-6">
-      <div className="text-center space-y-2">
-        <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-black border border-white/20 shadow-xl">
-          <Shield className="h-7 w-7 text-white" />
-        </div>
+      <div className="text-center space-y-1.5">
         <h2 className="text-2xl font-bold tracking-tight text-foreground">Create New Vault</h2>
         <p className="text-xs text-muted-foreground">
           Initialize a secure, encrypted local storage container.

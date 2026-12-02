@@ -7,7 +7,7 @@ import {
   updatePasswordGeneratorSettings,
   getSecurityStatus,
 } from '../services/domain';
-import { changeMasterPassword, createBackup, restoreBackup } from '../services/vault';
+import { changeMasterPassword, createBackup, renameVault, restoreBackup } from '../services/vault';
 import { save, open } from '@tauri-apps/plugin-dialog';
 import type { VaultSettings, SecurityStatus } from '../types/domain';
 import type { CommandError } from '../types/vault';
@@ -31,10 +31,11 @@ import {
   Download,
   Upload,
   AlertTriangle,
+  Pencil,
 } from 'lucide-react';
 
 export const Settings: React.FC = () => {
-  const { summary } = useVault();
+  const { summary, refreshStatus } = useVault();
 
   // Settings State
   const [settings, setSettings] = useState<VaultSettings | null>(null);
@@ -77,6 +78,11 @@ export const Settings: React.FC = () => {
   const [restoreLoading, setRestoreLoading] = useState<boolean>(false);
   const [restoreStatusMessage, setRestoreStatusMessage] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  // Vault Rename State
+  const [isEditingVaultName, setIsEditingVaultName] = useState<boolean>(false);
+  const [vaultNameInput, setVaultNameInput] = useState<string>('');
+  const [vaultNameError, setVaultNameError] = useState<string | null>(null);
 
   // Appearance State via global ThemeContext
   const { theme: themePreference, setTheme: setThemePreference } = useTheme();
@@ -756,11 +762,102 @@ export const Settings: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-              <div className="bg-background/80 border border-border/80 rounded-xl p-3 space-y-1">
-                <span className="text-[11px] text-muted-foreground">Vault Name</span>
-                <p className="font-semibold text-foreground">
-                  {summary?.vault_name || 'Active Vault'}
-                </p>
+              <div className="bg-background/80 border border-border/80 rounded-xl p-3 space-y-2 sm:col-span-2 lg:col-span-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">Vault Name</span>
+                  {!isEditingVaultName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVaultNameInput(summary?.vault_name || '');
+                        setVaultNameError(null);
+                        setIsEditingVaultName(true);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:text-primary/80 transition-colors"
+                      title="Edit vault name"
+                    >
+                      <Pencil className="h-3 w-3" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
+                {isEditingVaultName ? (
+                  <div className="space-y-2">
+                    <input
+                      type="text"
+                      value={vaultNameInput}
+                      onChange={(e) => {
+                        setVaultNameInput(e.target.value);
+                        if (vaultNameError) setVaultNameError(null);
+                      }}
+                      disabled={savingSection === 'vault-name'}
+                      placeholder="Enter vault name"
+                      aria-label="Vault Name"
+                      className="w-full h-8 rounded-lg border border-border bg-input/40 px-2.5 text-xs text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
+                    />
+                    {vaultNameError && (
+                      <p className="text-[11px] text-destructive leading-snug">{vaultNameError}</p>
+                    )}
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        loading={savingSection === 'vault-name'}
+                        disabled={savingSection !== null}
+                        onClick={async () => {
+                          const trimmed = vaultNameInput.trim();
+                          if (!trimmed) {
+                            setVaultNameError('Vault name must not be empty.');
+                            return;
+                          }
+                          if (new TextEncoder().encode(trimmed).length > 256) {
+                            setVaultNameError('Vault name exceeds maximum length of 256 bytes.');
+                            return;
+                          }
+                          if (trimmed === (summary?.vault_name ?? '')) {
+                            setVaultNameError(null);
+                            setIsEditingVaultName(false);
+                            return;
+                          }
+                          setSavingSection('vault-name');
+                          setVaultNameError(null);
+                          setSuccessNotice(null);
+                          try {
+                            await renameVault(trimmed);
+                            await refreshStatus({ silent: true });
+                            setIsEditingVaultName(false);
+                            setSuccessNotice('Vault name updated successfully.');
+                          } catch (err) {
+                            const cmdErr = err as CommandError;
+                            setVaultNameError(cmdErr.message || 'Failed to rename vault.');
+                          } finally {
+                            setSavingSection(null);
+                          }
+                        }}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={savingSection === 'vault-name'}
+                        onClick={() => {
+                          setIsEditingVaultName(false);
+                          setVaultNameError(null);
+                        }}
+                        className="h-7 px-2.5 text-[11px]"
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="font-semibold text-foreground truncate">
+                    {summary?.vault_name || 'Active Vault'}
+                  </p>
+                )}
               </div>
 
               <div className="bg-background/80 border border-border/80 rounded-xl p-3 space-y-1">

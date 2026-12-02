@@ -5,6 +5,7 @@ fn main() {
         "lock_vault",
         "get_vault_status",
         "get_vault_summary",
+        "rename_vault",
         "change_master_password",
         "create_platform",
         "list_platforms",

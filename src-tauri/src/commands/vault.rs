@@ -673,6 +673,94 @@ pub fn change_master_password(
     Ok(())
 }
 
+/// `rename_vault` command.
+///
+/// Updates the human-readable display name in `vault_metadata.name` (and `updated_at`) and
+/// persists the encrypted `.kivault` container atomically without modifying the physical file path,
+/// schema, or cryptographic header.
+///
+/// # Failure Safety
+/// If atomic disk persistence fails, the previous `name` and `updated_at` are restored in the
+/// in-memory database so RAM and disk never diverge.
+#[tauri::command]
+pub fn rename_vault(
+    auto_lock: State<'_, SharedAutoLock>,
+    state: State<'_, SharedVaultState>,
+    new_name: String,
+) -> std::result::Result<(), CommandError> {
+    rename_vault_impl(&auto_lock, &state, new_name)
+}
+
+pub fn rename_vault_impl(
+    auto_lock: &SharedAutoLock,
+    state: &SharedVaultState,
+    new_name: String,
+) -> std::result::Result<(), CommandError> {
+    let trimmed = new_name.trim();
+    validate_vault_name(trimmed)?;
+
+    // Acquire locks in strict order: AutoLockRuntime -> VaultState
+    let mut al = auto_lock.0.lock().map_err(|_| {
+        CommandError::new("Internal", "Internal auto-lock runtime lock was poisoned.")
+    })?;
+
+    if al.is_locked {
+        return Err(CommandError::new(
+            "VaultLocked",
+            "The vault must be unlocked to rename the vault.",
+        ));
+    }
+
+    let mut guard = state
+        .0
+        .lock()
+        .map_err(|_| CommandError::new("Internal", "Internal vault state lock was poisoned."))?;
+
+    let (path, vault) = match &mut *guard {
+        VaultState::Unlocked { path, vault } => (path.clone(), vault.as_mut()),
+        _ => {
+            al.is_locked = true;
+            return Err(CommandError::new(
+                "VaultLocked",
+                "The vault must be unlocked to rename the vault.",
+            ));
+        }
+    };
+
+    let conn = vault.db.conn().map_err(map_error)?;
+    let (prev_id, prev_name, prev_updated_at): (String, String, i64) = conn
+        .query_row(
+            "SELECT id, name, updated_at FROM vault_metadata LIMIT 1;",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .map_err(|e| map_error(AppError::Database(crate::errors::DatabaseError::Sqlite(e))))?;
+
+    if prev_name == trimmed {
+        return Ok(());
+    }
+
+    let now_secs = current_unix_timestamp() as i64;
+    conn.execute(
+        "UPDATE vault_metadata SET name = ?1, updated_at = ?2 WHERE id = ?3;",
+        rusqlite::params![trimmed, now_secs, prev_id],
+    )
+    .map_err(|e| map_error(AppError::Database(crate::errors::DatabaseError::Sqlite(e))))?;
+
+    if let Err(save_err) = vault.save_to_file(&path) {
+        // Roll back in-memory metadata so RAM and disk remain consistent
+        if let Ok(rollback_conn) = vault.db.conn() {
+            let _ = rollback_conn.execute(
+                "UPDATE vault_metadata SET name = ?1, updated_at = ?2 WHERE id = ?3;",
+                rusqlite::params![prev_name, prev_updated_at, prev_id],
+            );
+        }
+        return Err(map_error(save_err));
+    }
+
+    Ok(())
+}
+
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
 /// Encode a byte slice as a lowercase hexadecimal string.
@@ -1215,5 +1303,121 @@ mod tests {
 
         let summary = do_summary(&shared).unwrap();
         assert_eq!(summary.vault_name, "Unicode Vault");
+    }
+
+    // ── Test 13: rename_vault success, persistence, and validation ────────────
+
+    #[test]
+    fn test_rename_vault_success_and_persistence() {
+        let tmp = TempDir::new("rename_success");
+        let path = tmp.vault_path().to_str().unwrap().to_owned();
+        let shared = build_shared_state();
+        let auto_lock = SharedAutoLock::new();
+
+        do_create(&shared, &path, "Secret", "pass1234").unwrap();
+        unlock_vault_impl(&auto_lock, &shared, "pass1234".into(), None).unwrap();
+
+        // Trims leading/trailing whitespace and persists to disk
+        rename_vault_impl(&auto_lock, &shared, "  Personal Vault  ".into()).unwrap();
+        assert_eq!(do_summary(&shared).unwrap().vault_name, "Personal Vault");
+
+        // Lock and unlock again -> persisted name remains
+        lock_vault_impl(&auto_lock, &shared).unwrap();
+        unlock_vault_impl(&auto_lock, &shared, "pass1234".into(), None).unwrap();
+        assert_eq!(do_summary(&shared).unwrap().vault_name, "Personal Vault");
+
+        // Unicode name within 256 UTF-8 bytes works and persists
+        let unicode_name = "Brankas 🔑 Pribadi 日本語";
+        rename_vault_impl(&auto_lock, &shared, unicode_name.into()).unwrap();
+        lock_vault_impl(&auto_lock, &shared).unwrap();
+        unlock_vault_impl(&auto_lock, &shared, "pass1234".into(), None).unwrap();
+        assert_eq!(do_summary(&shared).unwrap().vault_name, unicode_name);
+    }
+
+    #[test]
+    fn test_rename_vault_validation_and_locked_rejected() {
+        let tmp = TempDir::new("rename_validation");
+        let path = tmp.vault_path().to_str().unwrap().to_owned();
+        let shared = build_shared_state();
+        let auto_lock = SharedAutoLock::new();
+
+        do_create(&shared, &path, "Original", "pass1234").unwrap();
+
+        // Locked vault rejected
+        let err_locked = rename_vault_impl(&auto_lock, &shared, "NewName".into()).unwrap_err();
+        assert_eq!(err_locked.code, "VaultLocked");
+
+        unlock_vault_impl(&auto_lock, &shared, "pass1234".into(), None).unwrap();
+
+        // Empty and whitespace-only rejected
+        assert_eq!(
+            rename_vault_impl(&auto_lock, &shared, "".into())
+                .unwrap_err()
+                .code,
+            "InvalidInput"
+        );
+        assert_eq!(
+            rename_vault_impl(&auto_lock, &shared, "   \t\n ".into())
+                .unwrap_err()
+                .code,
+            "InvalidInput"
+        );
+
+        // > 256 UTF-8 bytes rejected
+        let too_long = "a".repeat(257);
+        assert_eq!(
+            rename_vault_impl(&auto_lock, &shared, too_long)
+                .unwrap_err()
+                .code,
+            "InvalidInput"
+        );
+
+        // Multi-byte UTF-8 > 256 bytes rejected
+        let utf8_too_long = "🔑".repeat(65); // 65 * 4 = 260 bytes
+        assert_eq!(
+            rename_vault_impl(&auto_lock, &shared, utf8_too_long)
+                .unwrap_err()
+                .code,
+            "InvalidInput"
+        );
+
+        assert_eq!(do_summary(&shared).unwrap().vault_name, "Original");
+    }
+
+    #[test]
+    fn test_rename_vault_failed_save_rolls_back_in_memory_metadata() {
+        let tmp = TempDir::new("rename_rollback");
+        let path = tmp.vault_path().to_str().unwrap().to_owned();
+        let shared = build_shared_state();
+        let auto_lock = SharedAutoLock::new();
+
+        do_create(&shared, &path, "Original", "pass1234").unwrap();
+        unlock_vault_impl(&auto_lock, &shared, "pass1234".into(), None).unwrap();
+
+        // Point the unlocked vault's in-memory path to an existing directory so save_to_file fails,
+        // while keeping the valid original file at `path` untouched on disk.
+        let bad_path = tmp.path.join("existing_dir.kivault");
+        std::fs::create_dir_all(&bad_path).unwrap();
+        {
+            let mut guard = shared.0.lock().unwrap();
+            if let VaultState::Unlocked { path: p, .. } = &mut *guard {
+                *p = bad_path;
+            }
+        }
+
+        let err = rename_vault_impl(&auto_lock, &shared, "ShouldNotStick".into()).unwrap_err();
+        assert_ne!(err.code, "");
+
+        // In-memory metadata must be rolled back to "Original"
+        assert_eq!(do_summary(&shared).unwrap().vault_name, "Original");
+
+        // Original file on disk must still be valid and retain "Original"
+        let disk_bytes = crate::vault::storage::read_vault(std::path::Path::new(&path)).unwrap();
+        let unlocked = crate::vault::operations::unlock_vault(&disk_bytes, b"pass1234").unwrap();
+        let conn = unlocked.db.conn().unwrap();
+        let disk_name: String = conn
+            .query_row("SELECT name FROM vault_metadata LIMIT 1;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(disk_name, "Original");
     }
 }

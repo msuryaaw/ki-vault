@@ -22,8 +22,10 @@ use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DEVICE_NOTIFY_WINDOW_HANDLE, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
-    WM_DESTROY, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    CreateIcon, DestroyIcon, GetSystemMetrics, SendMessageW, DEVICE_NOTIFY_WINDOW_HANDLE, HICON,
+    ICON_SMALL, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, SM_CXSMICON,
+    SM_CYSMICON, WM_DESTROY, WM_POWERBROADCAST, WM_SETICON, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
+    WTS_SESSION_UNLOCK,
 };
 
 use crate::commands::vault::SharedVaultState;
@@ -37,6 +39,7 @@ struct SubclassData {
     vault_state: SharedVaultState,
     power_notify: HPOWERNOTIFY,
     wts_registered: bool,
+    transparent_sm_icon: HICON,
     active: Arc<AtomicBool>,
 }
 
@@ -133,6 +136,9 @@ unsafe extern "system" fn kivault_subclass_proc(
             if data.wts_registered {
                 WTSUnRegisterSessionNotification(hwnd);
             }
+            if !data.transparent_sm_icon.is_null() {
+                DestroyIcon(data.transparent_sm_icon);
+            }
         }
 
         RemoveWindowSubclass(hwnd, Some(kivault_subclass_proc), uid_subclass);
@@ -168,22 +174,70 @@ pub unsafe fn setup_windows_lifecycle_listener(
     // Register for session lock/unlock notifications (current session only)
     let wts_ok = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
 
+    // Assign a fully transparent small caption icon so Windows does not fall back to the
+    // generic default application icon when hiding the title bar icon, while leaving ICON_BIG
+    // (Taskbar & Alt+Tab) untouched.
+    let transparent_sm_icon = create_transparent_small_icon();
+    if !transparent_sm_icon.is_null() {
+        SendMessageW(
+            hwnd,
+            WM_SETICON,
+            ICON_SMALL as WPARAM,
+            transparent_sm_icon as LPARAM,
+        );
+    }
+
     let data = Box::new(SubclassData {
         auto_lock,
         vault_state,
         power_notify,
         wts_registered: wts_ok != 0,
+        transparent_sm_icon,
         active: Arc::new(AtomicBool::new(true)),
     });
 
+    let data_ptr = Box::into_raw(data);
     let success = SetWindowSubclass(
         hwnd,
         Some(kivault_subclass_proc),
         KIVAULT_SUBCLASS_ID,
-        Box::into_raw(data) as usize,
+        data_ptr as usize,
     );
 
-    success != 0
+    if success == 0 {
+        let leaked = Box::from_raw(data_ptr);
+        if !leaked.transparent_sm_icon.is_null() {
+            DestroyIcon(leaked.transparent_sm_icon);
+        }
+        return false;
+    }
+
+    true
+}
+
+/// Creates a fully transparent 1bpp `HICON` sized to `SM_CXSMICON` x `SM_CYSMICON`
+/// (AND mask = 0xFF, XOR mask = 0x00).
+unsafe fn create_transparent_small_icon() -> HICON {
+    let cx = GetSystemMetrics(SM_CXSMICON);
+    let cy = GetSystemMetrics(SM_CYSMICON);
+    let width = if cx > 0 { cx } else { 16 };
+    let height = if cy > 0 { cy } else { 16 };
+
+    // 1bpp icon masks require WORD-aligned (2-byte) scanlines.
+    let stride = (width as usize).div_ceil(16) * 2;
+    let len = stride * (height as usize);
+    let and_mask = vec![0xFFu8; len];
+    let xor_mask = vec![0x00u8; len];
+
+    CreateIcon(
+        std::ptr::null_mut(),
+        width,
+        height,
+        1,
+        1,
+        and_mask.as_ptr(),
+        xor_mask.as_ptr(),
+    )
 }
 
 /// Integrates the OS event listener with the Tauri application during `setup`.
@@ -476,5 +530,15 @@ mod tests {
             idle_opt.is_some(),
             "GetLastInputInfo should succeed on interactive Windows desktop"
         );
+    }
+
+    #[test]
+    fn test_transparent_small_icon_creation_and_destroy() {
+        unsafe {
+            let icon = create_transparent_small_icon();
+            assert!(!icon.is_null(), "CreateIcon must return a non-null HICON");
+            let destroyed = DestroyIcon(icon);
+            assert_ne!(destroyed, 0, "DestroyIcon must succeed on owned HICON");
+        }
     }
 }

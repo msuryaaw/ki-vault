@@ -11,6 +11,7 @@
     "allow-lock-vault",
     "allow-get-vault-status",
     "allow-get-vault-summary",
+    "allow-rename-vault",
     "allow-change-master-password",
     "allow-create-platform",
     "allow-list-platforms",

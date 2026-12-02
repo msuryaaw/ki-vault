@@ -3,7 +3,7 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { useVault } from '../stores/VaultContext';
 import { Input } from '../components/Input';
 import { Button } from '../components/Button';
-import { FolderOpen, KeyRound, PlusCircle, Shield } from 'lucide-react';
+import { FolderOpen, KeyRound, PlusCircle } from 'lucide-react';
 
 interface UnlockVaultProps {
   onSwitchToCreate?: () => void;
@@ -59,10 +59,7 @@ export const UnlockVault: React.FC<UnlockVaultProps> = ({ onSwitchToCreate }) =>
 
   return (
     <div className="w-full max-w-md mx-auto space-y-6">
-      <div className="text-center space-y-2">
-        <div className="inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-black border border-white/20 shadow-xl">
-          <Shield className="h-7 w-7 text-white" />
-        </div>
+      <div className="text-center space-y-1.5">
         <h2 className="text-2xl font-bold tracking-tight text-foreground">Unlock KiVault</h2>
         <p className="text-xs text-muted-foreground">
           Enter your master password to decrypt the in-memory database.

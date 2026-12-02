@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "KiVault",
+        "title": "",
         "width": 1240,
         "height": 795,
         "minWidth": 1240,
