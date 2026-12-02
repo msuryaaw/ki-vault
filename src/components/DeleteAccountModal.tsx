@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import type { AccountSummary } from '../types/domain';
 import { Button } from './Button';
+import { Modal } from './Modal';
 import { AlertTriangle, Trash2, X } from 'lucide-react';
 
 interface DeleteAccountModalProps {
@@ -39,23 +40,25 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
     account.display_name || account.username || account.email || 'Untitled Account';
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !loading) onClose();
+    <Modal
+      size="sm"
+      onBackdropClick={() => {
+        if (!loading) onClose();
       }}
+      panelClassName="border-destructive/30 p-6 space-y-5 text-left overflow-y-auto"
     >
-      <div className="w-full max-w-md rounded-2xl border border-destructive/30 bg-card p-6 shadow-2xl space-y-5 text-left">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-border pb-3">
+        <div className="flex items-center justify-between border-b border-border pb-3 shrink-0">
           <div className="flex items-center gap-2 text-destructive font-bold text-base">
             <Trash2 className="h-5 w-5" />
             <span>Delete Account</span>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={loading}
-            className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label="Close modal"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -100,7 +103,6 @@ export const DeleteAccountModal: React.FC<DeleteAccountModalProps> = ({
             Delete Account
           </Button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

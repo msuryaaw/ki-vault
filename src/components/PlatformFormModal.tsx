@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import type { PlatformSummary, CreatePlatformInput, UpdatePlatformInput } from '../types/domain';
 import { Button } from './Button';
 import { Input } from './Input';
+import { Modal } from './Modal';
 import { LogoManagerModal } from './LogoManagerModal';
 import { Globe, X, Image as ImageIcon } from 'lucide-react';
 
@@ -71,16 +72,18 @@ export const PlatformFormModal: React.FC<PlatformFormModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-      <div className="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-2xl space-y-5 text-left">
-        <div className="flex items-center justify-between border-b border-border pb-3">
+    <>
+      <Modal size="sm" panelClassName="p-6 space-y-5 text-left overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-border pb-3 shrink-0">
           <div className="flex items-center gap-2 font-bold text-base text-foreground">
             <Globe className="h-5 w-5 text-primary" />
             <span>{isEditing ? 'Edit Platform' : 'Add New Platform'}</span>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="text-muted-foreground hover:text-foreground p-1 rounded-md transition-colors"
+            aria-label="Close modal"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             <X className="h-4 w-4" />
           </button>
@@ -194,7 +197,7 @@ export const PlatformFormModal: React.FC<PlatformFormModalProps> = ({
             </Button>
           </div>
         </form>
-      </div>
+      </Modal>
 
       {/* Logo Manager Modal */}
       <LogoManagerModal
@@ -206,6 +209,6 @@ export const PlatformFormModal: React.FC<PlatformFormModalProps> = ({
           setIsLogoModalOpen(false);
         }}
       />
-    </div>
+    </>
   );
 };

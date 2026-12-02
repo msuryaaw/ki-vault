@@ -6,6 +6,7 @@ import type {
   UpdateAccountInput,
 } from '../types/domain';
 import { Button } from './Button';
+import { Modal } from './Modal';
 import { Input } from './Input';
 import { LogoManagerModal } from './LogoManagerModal';
 import { PlatformLogo } from './PlatformLogo';
@@ -156,16 +157,16 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !loading) {
-          setPassword('');
-          onClose();
-        }
-      }}
-    >
-      <div className="w-full max-w-2xl rounded-2xl border border-border bg-card shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <>
+      <Modal
+        size="lg"
+        onBackdropClick={() => {
+          if (!loading) {
+            setPassword('');
+            onClose();
+          }
+        }}
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-6 py-4 bg-card/60 shrink-0">
           <div className="flex items-center gap-3">
@@ -185,14 +186,16 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={() => {
               setPassword('');
               onClose();
             }}
             disabled={loading}
-            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            aria-label="Close modal"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
@@ -371,7 +374,7 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               disabled={loading}
-              className="w-full bg-background border border-input rounded-lg px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono"
+              className="w-full min-h-[88px] bg-input/40 border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/60 focus:border-primary/50 focus:bg-input/60 focus:outline-none focus:ring-2 focus:ring-ring font-mono disabled:cursor-not-allowed disabled:opacity-50"
             />
           </div>
 
@@ -452,7 +455,7 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
             </Button>
           </div>
         </form>
-      </div>
+      </Modal>
 
       {/* Logo Manager Modal */}
       <LogoManagerModal
@@ -464,6 +467,6 @@ export const AccountFormModal: React.FC<AccountFormModalProps> = ({
           setIsLogoModalOpen(false);
         }}
       />
-    </div>
+    </>
   );
 };

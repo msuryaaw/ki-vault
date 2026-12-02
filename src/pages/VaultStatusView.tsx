@@ -113,7 +113,6 @@ export const VaultStatusView: React.FC = () => {
             onClick={handleRefreshAll}
             disabled={isRefreshing || vaultLoading}
             title="Refresh security status"
-            className="h-9 px-3 text-xs gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -123,7 +122,7 @@ export const VaultStatusView: React.FC = () => {
             size="sm"
             onClick={lockVault}
             loading={vaultLoading}
-            className="h-9 px-3 text-xs gap-1.5 shadow-sm"
+            className="shadow-sm"
           >
             <Lock className="h-3.5 w-3.5" />
             <span>Lock Vault</span>

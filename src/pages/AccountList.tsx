@@ -262,7 +262,6 @@ export const AccountList: React.FC<AccountListProps> = ({
             onClick={handleRefresh}
             disabled={isRefreshing}
             title="Refresh account list"
-            className="h-9 px-3 text-xs gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -275,7 +274,7 @@ export const AccountList: React.FC<AccountListProps> = ({
               setEditingAccount(null);
               setIsFormModalOpen(true);
             }}
-            className="h-9 px-3 gap-1.5 text-xs shadow-sm"
+            className="shadow-sm"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Account
@@ -285,7 +284,7 @@ export const AccountList: React.FC<AccountListProps> = ({
 
       {/* Success Notification Banner */}
       {successNotice && (
-        <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between gap-3 text-xs text-emerald-500 animate-in fade-in duration-200">
+        <div className="p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between gap-3 text-xs text-emerald-500">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{successNotice}</span>
@@ -300,7 +299,7 @@ export const AccountList: React.FC<AccountListProps> = ({
       )}
 
       {/* Controls Bar: Search, Platform Filter, Favorites Toggle, Sorting */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-card border border-border p-3.5 rounded-xl shadow-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-card border border-border p-3.5 rounded-xl shadow-sm">
         {/* Search Input */}
         <div className="relative sm:col-span-2 lg:col-span-6 flex items-center">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
@@ -326,6 +325,7 @@ export const AccountList: React.FC<AccountListProps> = ({
         {/* Platform Filter */}
         <div className="relative lg:col-span-2 flex items-center">
           <Dropdown
+            size="sm"
             value={selectedPlatformId}
             onChange={(val) => setSelectedPlatformId(val)}
             prefixIcon={<Globe className="h-3.5 w-3.5" />}
@@ -343,6 +343,7 @@ export const AccountList: React.FC<AccountListProps> = ({
         {/* Sort Order */}
         <div className="relative lg:col-span-2 flex items-center">
           <Dropdown
+            size="sm"
             value={sortOrder}
             onChange={(val) => setSortOrder(val as SortOrder)}
             prefixIcon={<ArrowUpDown className="h-3.5 w-3.5" />}
@@ -444,18 +445,18 @@ export const AccountList: React.FC<AccountListProps> = ({
             <div
               key={acc.id}
               onClick={() => setSelectedAccountId(acc.id)}
-              className="group relative bg-card hover:bg-card/90 border border-border hover:border-primary/40 rounded-xl p-4 transition-all duration-150 shadow-xs flex flex-col justify-between cursor-pointer"
+              className="group relative bg-card hover:bg-card/90 border border-border hover:border-primary/40 rounded-xl p-4 transition-all duration-150 shadow-sm flex flex-col justify-between cursor-pointer"
             >
               {/* Header: Title / Display Name & Star */}
               <div>
                 <div className="flex items-start justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0">
                     <PlatformLogo
                       logoId={
                         acc.logo_id || platforms.find((p) => p.id === acc.platform_id)?.logo_id
                       }
                       platformName={acc.platform_name}
-                      size="sm"
+                      size="lg"
                     />
                     <div className="space-y-0.5 min-w-0">
                       <h3 className="text-sm font-semibold text-foreground group-hover:text-primary transition-colors truncate">

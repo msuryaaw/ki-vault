@@ -14,6 +14,7 @@ import type { CommandError } from '../types/vault';
 import { Button } from '../components/Button';
 import { Input } from '../components/Input';
 import { Dropdown } from '../components/Dropdown';
+import { Modal } from '../components/Modal';
 import { PasswordStrengthMeter } from '../components/PasswordStrengthMeter';
 import {
   Shield,
@@ -32,6 +33,7 @@ import {
   Upload,
   AlertTriangle,
   Pencil,
+  X,
 } from 'lucide-react';
 
 export const Settings: React.FC = () => {
@@ -397,7 +399,7 @@ export const Settings: React.FC = () => {
           size="sm"
           onClick={handleRefresh}
           disabled={isRefreshing}
-          className="h-9 px-3 text-xs gap-1.5 self-start sm:self-auto"
+          className="self-start sm:self-auto"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -406,7 +408,7 @@ export const Settings: React.FC = () => {
 
       {/* Global Success / Error Banners */}
       {successNotice && (
-        <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between text-xs text-emerald-500 animate-in fade-in duration-200">
+        <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between text-xs text-emerald-500">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
             <span>{successNotice}</span>
@@ -421,7 +423,7 @@ export const Settings: React.FC = () => {
       )}
 
       {error && (
-        <div className="p-4 rounded-xl border border-destructive/30 bg-destructive/10 flex items-start gap-3 text-xs text-destructive animate-in fade-in duration-200">
+        <div className="p-4 rounded-xl border border-destructive/30 bg-destructive/10 flex items-start gap-3 text-xs text-destructive">
           <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
           <div>
             <h4 className="font-semibold">{error.code}</h4>
@@ -440,7 +442,7 @@ export const Settings: React.FC = () => {
       ) : (
         <div className="space-y-8">
           {/* ─── 1. Security & Master Password (docs/ui-ux-spec.md §14.1) ─── */}
-          <section className="rounded-2xl border border-border bg-card p-6 space-y-6 shadow-xs">
+          <section className="rounded-2xl border border-border bg-card p-6 space-y-6 shadow-sm">
             <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-foreground font-bold text-sm">
                 <Shield className="h-4 w-4 text-primary" />
@@ -509,7 +511,6 @@ export const Settings: React.FC = () => {
                   variant="primary"
                   size="sm"
                   loading={savingSection === 'security'}
-                  className="text-xs h-8"
                 >
                   Save Security Settings
                 </Button>
@@ -537,7 +538,6 @@ export const Settings: React.FC = () => {
                       setIsChangingPassword(true);
                       setPasswordError(null);
                     }}
-                    className="text-xs h-8"
                   >
                     Change Password...
                   </Button>
@@ -547,7 +547,7 @@ export const Settings: React.FC = () => {
               {isChangingPassword && (
                 <form
                   onSubmit={handleChangePassword}
-                  className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-4 animate-in fade-in duration-150"
+                  className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-4"
                 >
                   {passwordError && (
                     <div className="rounded-lg bg-destructive/10 border border-destructive/20 p-2.5 text-xs text-destructive flex items-center gap-2">
@@ -608,7 +608,6 @@ export const Settings: React.FC = () => {
                         setPasswordError(null);
                       }}
                       disabled={savingSection === 'password'}
-                      className="text-xs h-8"
                     >
                       Cancel
                     </Button>
@@ -617,7 +616,6 @@ export const Settings: React.FC = () => {
                       variant="primary"
                       size="sm"
                       loading={savingSection === 'password'}
-                      className="text-xs h-8"
                     >
                       Rotate Master Password
                     </Button>
@@ -628,7 +626,7 @@ export const Settings: React.FC = () => {
           </section>
 
           {/* ─── 2. Password Generator Defaults (docs/ui-ux-spec.md §14.1) ─── */}
-          <section className="rounded-2xl border border-border bg-card p-6 space-y-6 shadow-xs">
+          <section className="rounded-2xl border border-border bg-card p-6 space-y-6 shadow-sm">
             <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-foreground font-bold text-sm">
                 <Sparkles className="h-4 w-4 text-primary" />
@@ -707,7 +705,6 @@ export const Settings: React.FC = () => {
                   variant="primary"
                   size="sm"
                   loading={savingSection === 'generator'}
-                  className="text-xs h-8"
                 >
                   Save Generator Preferences
                 </Button>
@@ -716,7 +713,7 @@ export const Settings: React.FC = () => {
           </section>
 
           {/* ─── 3. Appearance (docs/ui-ux-spec.md §14.2) ─── */}
-          <section className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-xs">
+          <section className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-foreground font-bold text-sm">
                 <Palette className="h-4 w-4 text-primary" />
@@ -750,7 +747,7 @@ export const Settings: React.FC = () => {
           </section>
 
           {/* ─── 4. Vault Info & About (docs/ui-ux-spec.md §14.3 & §14.4) ─── */}
-          <section className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-xs">
+          <section className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-foreground font-bold text-sm">
                 <Info className="h-4 w-4 text-primary" />
@@ -801,7 +798,7 @@ export const Settings: React.FC = () => {
                     <div className="flex items-center gap-1.5">
                       <Button
                         type="button"
-                        size="sm"
+                        size="xs"
                         loading={savingSection === 'vault-name'}
                         disabled={savingSection !== null}
                         onClick={async () => {
@@ -834,20 +831,18 @@ export const Settings: React.FC = () => {
                             setSavingSection(null);
                           }
                         }}
-                        className="h-7 px-2.5 text-[11px]"
                       >
                         Save
                       </Button>
                       <Button
                         type="button"
                         variant="outline"
-                        size="sm"
+                        size="xs"
                         disabled={savingSection === 'vault-name'}
                         onClick={() => {
                           setIsEditingVaultName(false);
                           setVaultNameError(null);
                         }}
-                        className="h-7 px-2.5 text-[11px]"
                       >
                         Cancel
                       </Button>
@@ -905,7 +900,7 @@ export const Settings: React.FC = () => {
           </section>
 
           {/* ─── 5. Encrypted Backup & Restore Section ─── */}
-          <section className="rounded-2xl border border-border bg-card p-6 space-y-6 shadow-xs">
+          <section className="rounded-2xl border border-border bg-card p-6 space-y-6 shadow-sm">
             <div className="flex items-center justify-between border-b border-border/60 pb-3">
               <div className="flex items-center gap-2 text-foreground font-bold text-sm">
                 <Archive className="h-4 w-4 text-primary" />
@@ -962,7 +957,6 @@ export const Settings: React.FC = () => {
                           placeholder="e.g. C:\Backups\my-vault.kivault"
                           value={backupDestination}
                           onChange={(e) => setBackupDestination(e.target.value)}
-                          className="text-xs"
                           disabled={backupLoading}
                         />
                         <Button
@@ -971,7 +965,7 @@ export const Settings: React.FC = () => {
                           size="md"
                           onClick={handleChooseBackupPath}
                           disabled={backupLoading}
-                          className="shrink-0 text-xs px-3"
+                          className="shrink-0"
                         >
                           Browse...
                         </Button>
@@ -993,7 +987,7 @@ export const Settings: React.FC = () => {
                       size="sm"
                       loading={backupLoading}
                       disabled={!backupDestination.trim()}
-                      className="w-full text-xs h-9"
+                      className="w-full"
                     >
                       <Download className="h-3.5 w-3.5 mr-1.5" />
                       Create Encrypted Backup
@@ -1034,7 +1028,7 @@ export const Settings: React.FC = () => {
                       variant="outline"
                       size="sm"
                       onClick={handleChooseRestoreFile}
-                      className="w-full text-xs h-9 border-amber-500/30 text-amber-500 hover:bg-amber-500/10"
+                      className="w-full border-amber-500/30 text-amber-500 hover:bg-amber-500/10"
                     >
                       <Upload className="h-3.5 w-3.5 mr-1.5" />
                       Select Backup File & Restore...
@@ -1047,23 +1041,24 @@ export const Settings: React.FC = () => {
 
           {/* ─── Restore Confirmation Modal ─── */}
           {isRestoreModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150">
-              <div
-                role="dialog"
-                aria-modal="true"
-                className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-5 text-left"
-              >
-                <div className="flex items-center justify-between border-b border-border/60 pb-3">
-                  <div className="flex items-center gap-2 text-foreground font-bold text-sm">
+            <Modal size="md" panelClassName="p-6 space-y-5 text-left overflow-y-auto">
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  className="flex items-center justify-between border-b border-border/60 pb-3 shrink-0"
+                >
+                  <div className="flex items-center gap-2 text-foreground font-bold text-base">
                     <AlertTriangle className="h-4 w-4 text-amber-500" />
                     <span>Confirm Vault Restore</span>
                   </div>
                   <button
+                    type="button"
                     onClick={handleCloseRestoreModal}
                     disabled={restoreLoading}
-                    className="text-xs text-muted-foreground hover:text-foreground font-mono"
+                    aria-label="Close modal"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                   >
-                    ✕
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
 
@@ -1133,8 +1128,7 @@ export const Settings: React.FC = () => {
                     </Button>
                   </div>
                 </form>
-              </div>
-            </div>
+            </Modal>
           )}
         </div>
       )}

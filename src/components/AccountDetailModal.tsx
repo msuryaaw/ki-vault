@@ -10,6 +10,7 @@ import type { AccountDetail, Platform, AccountSummary } from '../types/domain';
 import type { CommandError } from '../types/vault';
 import { useVault } from '../stores/VaultContext';
 import { Button } from '../components/Button';
+import { Modal } from './Modal';
 import { PlatformLogo } from './PlatformLogo';
 import {
   X,
@@ -223,16 +224,13 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
   const account = detail?.account;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in duration-150"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          setRevealedSecrets({});
-          onClose();
-        }
+    <Modal
+      size="lg"
+      onBackdropClick={() => {
+        setRevealedSecrets({});
+        onClose();
       }}
     >
-      <div className="w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-border bg-card/50 shrink-0">
           <div className="flex items-center gap-3">
@@ -265,14 +263,16 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
 
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => {
                 setRevealedSecrets({});
                 onClose();
               }}
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+              aria-label="Close modal"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
               title="Close (Esc)"
             >
-              <X className="h-5 w-5" />
+              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -376,14 +376,14 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                 </div>
 
                 {/* Password Box per docs/ui-ux-spec.md §8 */}
-                <div className="bg-card border border-border rounded-xl p-4 space-y-2 mt-4 shadow-xs">
+                <div className="bg-card border border-border rounded-xl p-4 space-y-2 mt-4 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                       <Lock className="h-3.5 w-3.5 text-primary" />
                       Password
                     </span>
                     {copiedField === 'password' && (
-                      <span className="text-[11px] text-emerald-500 font-medium flex items-center gap-1 animate-in fade-in">
+                      <span className="text-[11px] text-emerald-500 font-medium flex items-center gap-1">
                         <Check className="h-3 w-3" />
                         Copied (clears in 15s)
                       </span>
@@ -501,7 +501,7 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                     updated_at: account.updated_at,
                   });
                 }}
-                className="text-xs h-8 text-destructive hover:bg-destructive/10 border-destructive/30 gap-1.5"
+                className="text-destructive hover:bg-destructive/10 border-destructive/30"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 <span>Delete</span>
@@ -517,7 +517,6 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                   onClose();
                   onEdit(detail);
                 }}
-                className="text-xs h-8 gap-1.5"
               >
                 <Edit2 className="h-3.5 w-3.5" />
                 <span>Edit</span>
@@ -531,13 +530,11 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                 setRevealedSecrets({});
                 onClose();
               }}
-              className="text-xs h-8"
             >
               Done
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

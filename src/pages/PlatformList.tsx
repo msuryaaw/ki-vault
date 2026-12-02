@@ -243,7 +243,7 @@ export const PlatformList: React.FC<PlatformListProps> = ({ onAddAccountForPlatf
     <div className="w-full max-w-6xl mx-auto space-y-6 text-left">
       {/* ─── Detail / Account View for Selected Platform (§7) ─── */}
       {selectedPlatform ? (
-        <div className="space-y-6 animate-in fade-in duration-150">
+        <div className="space-y-6">
           {/* Header with Back Button */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-4">
             <div className="flex items-center gap-3">
@@ -318,7 +318,7 @@ export const PlatformList: React.FC<PlatformListProps> = ({ onAddAccountForPlatf
 
           {/* Success Notification Banner */}
           {successNotice && (
-            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between text-xs text-emerald-500 animate-in fade-in duration-200">
+            <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 flex items-center justify-between text-xs text-emerald-500">
               <span>{successNotice}</span>
               <button
                 onClick={() => setSuccessNotice(null)}
@@ -421,7 +421,6 @@ export const PlatformList: React.FC<PlatformListProps> = ({ onAddAccountForPlatf
                 variant="outline"
                 size="sm"
                 onClick={() => setIsLogoManagerModalOpen(true)}
-                className="h-9 px-3 text-xs gap-1.5"
                 title="Manage Logos"
               >
                 <ImageIcon className="h-3.5 w-3.5" />
@@ -433,7 +432,6 @@ export const PlatformList: React.FC<PlatformListProps> = ({ onAddAccountForPlatf
                 onClick={handleRefresh}
                 disabled={isRefreshing}
                 title="Refresh platform list"
-                className="h-9 px-3 text-xs gap-1.5"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
@@ -445,7 +443,7 @@ export const PlatformList: React.FC<PlatformListProps> = ({ onAddAccountForPlatf
                   setEditingPlatform(null);
                   setIsFormModalOpen(true);
                 }}
-                className="h-9 px-3 text-xs gap-1.5 shadow-sm"
+                className="shadow-sm"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Platform</span>
@@ -536,10 +534,10 @@ export const PlatformList: React.FC<PlatformListProps> = ({ onAddAccountForPlatf
                 >
                   <div className="space-y-2">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <PlatformLogo logoId={p.logo_id} platformName={p.name} size="md" />
-                        <div>
-                          <h3 className="font-bold text-sm text-foreground group-hover:text-primary transition-colors">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <PlatformLogo logoId={p.logo_id} platformName={p.name} size="lg" />
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-sm text-foreground group-hover:text-primary transition-colors truncate">
                             {p.name}
                           </h3>
                           {p.category && (

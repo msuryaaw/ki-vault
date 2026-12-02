@@ -4,6 +4,7 @@ import type { CommandError } from '../types/vault';
 import { listLogos, importLogo, renameLogo, deleteLogo, getLogo } from '../services/domain';
 import { Button } from './Button';
 import { Input } from './Input';
+import { Modal } from './Modal';
 import {
   Image,
   Upload,
@@ -287,19 +288,18 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-background/80 backdrop-blur-xs">
-      <div
-        className="relative w-full max-w-2xl rounded-2xl border border-border bg-card p-6 shadow-xl animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[90vh] overflow-hidden"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="logo-manager-title"
-      >
+    <Modal size="lg" panelClassName="relative p-6">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-border/60 pb-3 mb-4 shrink-0">
+        <div
+          className="flex items-center justify-between border-b border-border/60 pb-3 mb-4 shrink-0"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="logo-manager-title"
+        >
           <div className="flex items-center gap-2">
             <Image className="h-5 w-5 text-primary" />
             <div>
-              <h2 id="logo-manager-title" className="text-base font-semibold text-foreground">
+              <h2 id="logo-manager-title" className="text-base font-bold text-foreground">
                 Logo Manager
               </h2>
               <p className="text-[11px] text-muted-foreground">
@@ -311,7 +311,7 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="text-muted-foreground hover:text-foreground p-1 rounded-md transition-colors cursor-pointer"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
             aria-label="Close modal"
           >
             <X className="h-4 w-4" />
@@ -423,13 +423,13 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
                 </div>
                 <div className="flex items-center gap-2">
                   <Input
+                    size="sm"
                     placeholder="Logo name (e.g. Google, GitHub)..."
                     value={importName}
                     onChange={(e) => setImportName(e.target.value)}
                     onClear={() => setImportName('')}
                     disabled={isImporting}
                     maxLength={64}
-                    className="h-9 text-xs"
                   />
                   <Button
                     type="submit"
@@ -437,7 +437,7 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
                     size="sm"
                     loading={isImporting}
                     disabled={!selectedFile || !importName.trim()}
-                    className="h-9 px-4 text-xs shrink-0 gap-1.5"
+                    className="shrink-0"
                   >
                     <Check className="h-3.5 w-3.5" />
                     <span>Save</span>
@@ -499,7 +499,7 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
                   return (
                     <div
                       key={logo.id}
-                      className="rounded-xl border border-destructive/30 bg-destructive/10 p-2.5 flex flex-col justify-between text-xs space-y-2 animate-in fade-in"
+                      className="rounded-xl border border-destructive/30 bg-destructive/10 p-2.5 flex flex-col justify-between text-xs space-y-2"
                     >
                       <p className="text-[11px] text-destructive font-medium truncate">
                         Delete &quot;{logo.name}&quot;?
@@ -535,7 +535,7 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
                     onClick={() => onSelectLogo && onSelectLogo(isSelected ? null : logo.id)}
                     className={`group relative rounded-xl border p-2.5 flex flex-col justify-between transition-all cursor-pointer ${
                       isSelected
-                        ? 'border-primary bg-primary/5 shadow-xs ring-1 ring-primary'
+                        ? 'border-primary bg-primary/5 shadow-sm ring-1 ring-primary'
                         : 'border-border/80 hover:border-primary/40 bg-card hover:bg-muted/30'
                     }`}
                   >
@@ -655,7 +655,6 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
                 variant="outline"
                 size="sm"
                 onClick={() => onSelectLogo(null)}
-                className="text-xs h-8"
               >
                 Clear Logo
               </Button>
@@ -665,13 +664,11 @@ export const LogoManagerModal: React.FC<LogoManagerModalProps> = ({
               variant="primary"
               size="sm"
               onClick={onClose}
-              className="text-xs h-8"
             >
               Done
             </Button>
           </div>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 };

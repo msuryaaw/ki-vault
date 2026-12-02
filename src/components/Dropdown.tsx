@@ -16,6 +16,7 @@ export interface DropdownProps<T extends string | number = string> {
   prefixIcon?: React.ReactNode;
   disabled?: boolean;
   className?: string;
+  size?: 'sm' | 'md';
   ariaLabel?: string;
   id?: string;
 }
@@ -28,6 +29,7 @@ export function Dropdown<T extends string | number = string>({
   prefixIcon,
   disabled = false,
   className,
+  size = 'md',
   ariaLabel,
   id,
 }: DropdownProps<T>) {
@@ -161,7 +163,8 @@ export function Dropdown<T extends string | number = string>({
         onClick={() => !disabled && setIsOpen((prev) => !prev)}
         onKeyDown={handleKeyDown}
         className={cn(
-          'flex h-9 w-full items-center justify-between rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs text-foreground shadow-2xs transition-colors',
+          'flex w-full items-center justify-between rounded-lg border border-input bg-background text-foreground shadow-sm transition-colors',
+          size === 'sm' ? 'h-9 px-3 py-1.5 text-xs' : 'h-10 px-3 py-2 text-sm',
           'hover:border-primary/50 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary',
           disabled && 'cursor-not-allowed opacity-50',
           isOpen && 'border-primary ring-1 ring-primary'
@@ -192,7 +195,7 @@ export function Dropdown<T extends string | number = string>({
           id={`${dropdownId}-listbox`}
           aria-labelledby={`${dropdownId}-button`}
           tabIndex={-1}
-          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-border bg-popover/95 backdrop-blur-md p-1 shadow-lg text-xs text-popover-foreground focus:outline-none animate-in fade-in-50 zoom-in-95 duration-100"
+          className="absolute z-50 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-border bg-popover/95 backdrop-blur-md p-1 shadow-lg text-xs text-popover-foreground focus:outline-none"
         >
           {options.map((option, idx) => {
             const isSelected = option.value === value;

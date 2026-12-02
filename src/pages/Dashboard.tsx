@@ -104,7 +104,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onClick={handleRefresh}
             disabled={isRefreshing}
             title="Refresh overview metrics"
-            className="h-9 px-3 text-xs gap-1.5"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -116,7 +115,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
               size="sm"
               onClick={onViewVaultStatus}
               title="View vault container metadata"
-              className="h-9 px-3 text-xs gap-1.5"
             >
               <Key className="h-3.5 w-3.5 text-muted-foreground" />
               <span>Vault Details</span>
@@ -127,7 +125,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             variant="primary"
             size="sm"
             onClick={handleAddAccount}
-            className="h-9 px-3 text-xs gap-1.5 shadow-sm"
+            className="shadow-sm"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add Account</span>

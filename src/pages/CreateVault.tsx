@@ -103,7 +103,7 @@ export const CreateVault: React.FC<CreateVaultProps> = ({ onSwitchToUnlock }) =>
             Vault Save Location (.kivault)
           </label>
           <div className="flex items-center gap-2">
-            <div className="flex-1 min-w-0 rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground truncate">
+            <div className="flex-1 min-w-0 h-10 flex items-center rounded-lg border border-border bg-background px-3 text-sm text-foreground truncate">
               {vaultPath ? (
                 <span title={vaultPath}>{vaultPath}</span>
               ) : (
@@ -113,11 +113,11 @@ export const CreateVault: React.FC<CreateVaultProps> = ({ onSwitchToUnlock }) =>
             <Button
               type="button"
               variant="secondary"
-              size="sm"
+              size="md"
               onClick={handleSelectSaveLocation}
               disabled={loading}
             >
-              <FolderOpen className="mr-1.5 h-3.5 w-3.5" /> Browse
+              <FolderOpen className="h-4 w-4" /> Browse
             </Button>
           </div>
           <p className="text-[11px] text-muted-foreground">
